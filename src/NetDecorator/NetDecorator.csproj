@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0;net10.0;net11.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Source-generated decorators driven by execution hooks: mark a class with [GenerateDecorator(typeof(MyDecorator))] and the generator emits an XxxDecorated wrapper that runs your decorator around every interface call (tracing, logging, metrics, ...).</Description>
+    <PackageTags>decorator;source-generator;interception;aop;tracing;logging;metrics</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <Authors>Boris Sotsky (esolCrusador)</Authors>
+    <Owners>esolCrusador</Owners>
+    <Copyright>Copyright (c) Boris Sotsky</Copyright>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Link="README.md" Pack="true" PackagePath="\" />
+    <!-- Analyzer inclusion is explicit: a ProjectReference with OutputItemType=Analyzer
+         alone does not flow into the package. The reference below still guarantees
+         the generator is built before pack copies its output. -->
+    <None Include="..\NetDecorator.Generator\bin\$(Configuration)\netstandard2.0\NetDecorator.Generator.dll" Link="NetDecorator.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NetDecorator.Generator\NetDecorator.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.405" PrivateAssets="All" />
+  </ItemGroup>
+
+</Project>

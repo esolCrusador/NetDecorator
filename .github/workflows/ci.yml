@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build
+        run: dotnet build NetDecorator.slnx -c Release --nologo
+
+      - name: Pack check
+        run: dotnet pack NetDecorator.slnx -c Release -o artifacts --nologo
+
+      - name: Tests Fast tier
+        run: dotnet test src/NetDecorator.Tests/NetDecorator.Tests.csproj -c Release --filter "Category=Fast" --nologo

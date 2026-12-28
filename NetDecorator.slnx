@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/NetDecorator/NetDecorator.csproj" />
+  <Project Path="src/NetDecorator.Generator/NetDecorator.Generator.csproj" />
+  <Project Path="src/NetDecorator.Tests/NetDecorator.Tests.csproj" />
+</Solution>

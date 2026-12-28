@@ -1,0 +1,62 @@
+name: Publish to NuGet
+
+# Push a tag like v1.0.0 to publish. The tag version overrides the central
+# Directory.Build.props Version - keep them in sync.
+#
+# Authentication: NuGet Trusted Publishing (OIDC) - no stored API key.
+# One-time prerequisite on nuget.org (account: esolCrusador):
+#   Trusted Publishing policy with
+#     Package owner:    esolCrusador
+#     Repository owner: esolCrusador
+#     Repository:       NetDecorator
+#     Workflow file:    publish.yml
+#     Scopes:           Push new packages and package versions
+#                       (NOT "Stage packages" - that leaves uploads staged)
+#     Glob patterns:    NetDecorator
+#   then "Activate for 7 days" (first successful run makes it permanent).
+#
+# FALLBACK without trusted publishing: create a classic API key on
+# nuget.org, store it as the NUGET_API_KEY repository secret, remove the
+# NuGet/login step and the id-token permission, and push with
+#   --api-key ${{ secrets.NUGET_API_KEY }}
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: # manual test/recovery run from a branch (uses props Version)
+
+permissions:
+  id-token: write # required for NuGet trusted publishing (OIDC)
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Pack
+        run: |
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            echo "Packaging version $VERSION (from tag)"
+            dotnet pack src/NetDecorator/NetDecorator.csproj -c Release -p:Version="$VERSION" -o artifacts --nologo
+          else
+            echo "Manual run on '$GITHUB_REF_NAME' - using Directory.Build.props Version"
+            dotnet pack src/NetDecorator/NetDecorator.csproj -c Release -o artifacts --nologo
+          fi
+
+      - name: Login to NuGet (trusted publishing)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: esolCrusador
+
+      - name: Push packages
+        run: dotnet nuget push "artifacts/*.nupkg" --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
