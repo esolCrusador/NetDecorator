@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.CodeAnalysis.CSharp;
 using NetDecorator;
 using NetDecorator.Generator;
@@ -63,9 +64,9 @@ namespace NetDecorator.Tests
             IncludeResultAndExceptionHandlers = includeResultAndExceptionHandlers;
         }
 
-        public bool LogArgumentsEnabled { get; }
+        public bool LogArgumentsEnabled { get; set; }
 
-        public bool IncludeResultAndExceptionHandlers { get; }
+        public bool IncludeResultAndExceptionHandlers { get; set; }
 
         public List<string> Events { get; } = new();
 
@@ -102,43 +103,57 @@ namespace NetDecorator.Tests
     }
 
     [Trait("Category", "Fast")]
-    public class DecoratorGeneratorTests
+    public class DecoratorGeneratorTests : IDisposable
     {
-        private static GreeterDecorated CreateDecorated(RecordingDecorator decorator) =>
-            new(new Greeter(), decorator);
+        private readonly RecordingDecorator _decorator = new();
+        private readonly ServiceProvider _serviceProvider;
+
+        // Common provider for all tests: the container builds GreeterDecorated
+        // via constructor activation, exactly as in the README quick start.
+        // xUnit creates a fresh test-class instance per test, so the provider
+        // (and the decorator's recorded events) start clean for every test.
+        public DecoratorGeneratorTests()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(_decorator);
+            services.AddScoped<Greeter>();
+            services.AddScoped<IGreeter, GreeterDecorated>();
+            _serviceProvider = services.BuildServiceProvider();
+        }
+
+        private IGreeter CreateDecorated() => _serviceProvider.GetRequiredService<IGreeter>();
+
+        public void Dispose() => _serviceProvider.Dispose();
 
         [Fact]
         public void SyncCall_DelegatesLogsArgumentsAndResult()
         {
-            var decorator = new RecordingDecorator(logArguments: true);
-            var decorated = CreateDecorated(decorator);
+            var decorated = CreateDecorated();
 
             var result = decorated.Greet("World");
 
             result.Should().Be("Hello World");
-            decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "args:Greet", "result:Greet=Hello World", "stop:Greet");
-            decorator.ArgumentLogs.Should().ContainSingle()
+            _decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "args:Greet", "result:Greet=Hello World", "stop:Greet");
+            _decorator.ArgumentLogs.Should().ContainSingle()
                 .Which.Should().ContainSingle().Which.Should().Be(new NamedArgument("name", "World"));
-            decorator.ExceptionArgumentLogs.Should().BeEmpty();
+            _decorator.ExceptionArgumentLogs.Should().BeEmpty();
         }
 
         [Fact]
         public async Task AsyncCall_DelegatesLogsArgumentsAndResult()
         {
-            var decorator = new RecordingDecorator(logArguments: true);
-            var decorated = CreateDecorated(decorator);
+            var decorated = CreateDecorated();
 
             var result = await decorated.GreetAsync("World");
 
             result.Should().Be("Hello World");
-            decorator.Events.Should().ContainInOrder("start:Greeter.GreetAsync", "args:GreetAsync", "result:GreetAsync=Hello World", "stop:GreetAsync");
+            _decorator.Events.Should().ContainInOrder("start:Greeter.GreetAsync", "args:GreetAsync", "result:GreetAsync=Hello World", "stop:GreetAsync");
         }
 
         [Fact]
         public async Task AsyncShapes_TaskValueTaskAndValueTaskOfResult()
         {
-            var decorator = new RecordingDecorator(logArguments: true);
-            var decorated = CreateDecorated(decorator);
+            var decorated = CreateDecorated();
 
             await decorated.DoWorkAsync("World");
             (await decorated.GreetValueAsync("World")).Should().Be("Hello World");
@@ -147,66 +162,67 @@ namespace NetDecorator.Tests
             var act = async () => await decorated.GreetValueAsync("boom");
             await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
 
-            decorator.Events.Should().ContainInOrder(
+            _decorator.Events.Should().ContainInOrder(
                 "start:Greeter.DoWorkAsync", "args:DoWorkAsync", "stop:DoWorkAsync",
                 "start:Greeter.GreetValueAsync", "args:GreetValueAsync", "result:GreetValueAsync=Hello World", "stop:GreetValueAsync",
                 "start:Greeter.PingValueAsync", "args:PingValueAsync", "stop:PingValueAsync",
                 "start:Greeter.GreetValueAsync", "args:GreetValueAsync", "ex:GreetValueAsync:boom", "stop:GreetValueAsync");
-            decorator.ExceptionArgumentLogs.Should().ContainSingle()
+            _decorator.ExceptionArgumentLogs.Should().ContainSingle()
                 .Which.Should().ContainSingle().Which.Should().Be(new NamedArgument("name", "boom"));
         }
 
         [Fact]
         public void Exception_ForwardsAndLogsArguments()
         {
-            var decorator = new RecordingDecorator(logArguments: true);
-            var decorated = CreateDecorated(decorator);
+            var decorated = CreateDecorated();
 
             var act = () => decorated.Greet("boom");
 
             act.Should().Throw<InvalidOperationException>().WithMessage("boom");
-            decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "args:Greet", "ex:Greet:boom", "stop:Greet");
-            decorator.ExceptionArgumentLogs.Should().ContainSingle()
+            _decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "args:Greet", "ex:Greet:boom", "stop:Greet");
+            _decorator.ExceptionArgumentLogs.Should().ContainSingle()
                 .Which.Should().ContainSingle().Which.Should().Be(new NamedArgument("name", "boom"));
         }
 
         [Fact]
         public void NullOnLogArguments_StillWorksAndNeverLogsArguments()
         {
-            var decorator = new RecordingDecorator(logArguments: false);
-            var decorated = CreateDecorated(decorator);
+            _decorator.LogArgumentsEnabled = false;
+
+            var decorated = CreateDecorated();
 
             var result = decorated.Greet("World");
 
             result.Should().Be("Hello World");
-            decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "result:Greet=Hello World", "stop:Greet");
-            decorator.ArgumentLogs.Should().BeEmpty();
+            _decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "result:Greet=Hello World", "stop:Greet");
+            _decorator.ArgumentLogs.Should().BeEmpty();
         }
 
         [Fact]
         public void ParameterlessVoidCall_EmitsNoArgumentLog()
         {
-            var decorator = new RecordingDecorator(logArguments: true);
-            var decorated = CreateDecorated(decorator);
+            var decorated = CreateDecorated();
 
             decorated.Ping();
 
-            decorator.Events.Should().ContainInOrder("start:Greeter.Ping", "stop:Ping");
-            decorator.ArgumentLogs.Should().BeEmpty();
+            _decorator.Events.Should().ContainInOrder("start:Greeter.Ping", "stop:Ping");
+            _decorator.ArgumentLogs.Should().BeEmpty();
         }
 
         [Fact]
         public async Task OptionalHandlers_Omitted_StillDelegatesAndRethrows()
         {
-            var decorator = new RecordingDecorator(logArguments: false, includeResultAndExceptionHandlers: false);
-            var decorated = CreateDecorated(decorator);
+            _decorator.LogArgumentsEnabled = false;
+            _decorator.IncludeResultAndExceptionHandlers = false;
+
+            var decorated = CreateDecorated();
 
             decorated.Greet("World").Should().Be("Hello World");
             (await decorated.GreetAsync("World")).Should().Be("Hello World");
             var act = () => decorated.Greet("boom");
             act.Should().Throw<InvalidOperationException>().WithMessage("boom");
 
-            decorator.Events.Should().ContainInOrder(
+            _decorator.Events.Should().ContainInOrder(
                 "start:Greeter.Greet", "stop:Greet",
                 "start:Greeter.GreetAsync", "stop:GreetAsync",
                 "start:Greeter.Greet", "stop:Greet");

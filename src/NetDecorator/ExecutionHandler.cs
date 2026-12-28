@@ -17,6 +17,9 @@ namespace NetDecorator
         public required OnExecitionFinished<TSession> OnStop { get; set; }
         public OnLogArguments<TSession>? OnLogArguments { get; set; }
 
+        public static implicit operator ExecutionHandler(ExecutionHandler<TSession> handler)
+            => handler.ToNoneGeneric();
+
         public ExecutionHandler ToNoneGeneric() => _noneGeneric ??= new ExecutionHandler
         {
             OnStart = (className, methodName) => OnStart(className, methodName),

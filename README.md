@@ -153,14 +153,12 @@ var greeting = greeter.Greet("World"); // traced via ActivitySource
 ```
 
 With Microsoft.Extensions.DependencyInjection, register the wrapper in place
-of the interface:
+of the interface and let the container activate it through its constructor:
 
 ```csharp
 services.AddSingleton<TracingDecorator>();
 services.AddScoped<Greeter>();
-services.AddScoped<IGreeter>(sp => new GreeterDecorated(
-    sp.GetRequiredService<Greeter>(),
-    sp.GetRequiredService<TracingDecorator>()));
+services.AddScoped<IGreeter, GreeterDecorated>();
 ```
 
 ## How it works
