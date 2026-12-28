@@ -121,15 +121,15 @@ the call path.
 Because every concern is just a set of hooks, one decorator can combine
 use cases, and different decorated classes can use different decorators:
 
-| Use case | Sample | Shows |
-|---|---|---|
-| Tracing | [01-Tracing](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/01-Tracing) | `ActivitySource` activity per call |
-| Logging | [02-Logging](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/02-Logging) | Arguments, result, and exception logging |
-| Metrics | [03-Metrics](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/03-Metrics) | `Meter` histogram recorded per call |
-| Tracing + Metrics | [04-TracingAndMetrics](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/04-TracingAndMetrics) | One decorator combining both; duration taken from `Activity.StartTimeUtc` |
+| Sample | Shows |
+|---|---|
+| [Tracing — `01-Tracing`](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/01-Tracing) | `ActivitySource` activity per call; exceptions tag the activity as error |
+| [Logging — `02-Logging`](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/02-Logging) | Arguments, result, and exception logging |
+| [Metrics — `03-Metrics`](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/03-Metrics) | `Meter` histogram recorded per call |
+| [Tracing + Metrics — `04-TracingAndMetrics`](https://github.com/esolCrusador/NetDecorator.Samples/tree/main/samples/04-TracingAndMetrics) | One decorator combining both; duration taken from `Activity.StartTimeUtc` |
 
 Runnable samples with tests live in the companion repository
-[**NetDecorator.Samples**](https://github.com/esolCrusador/NetDecorator.Samples).
+[NetDecorator.Samples](https://github.com/esolCrusador/NetDecorator.Samples).
 
 ## Quick start
 
@@ -173,7 +173,7 @@ The package ships two things in one NuGet package:
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.1.0" />
+<PackageReference Include="NetDecorator" Version="1.1.1" />
 ```
 
 ## License
