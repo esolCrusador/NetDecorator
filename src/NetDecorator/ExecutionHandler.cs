@@ -3,10 +3,10 @@ namespace NetDecorator
     public readonly record struct NamedArgument(string Name, object? Value);
 
     public delegate TSession? OnExecutionStart<TSession>(string className, string methodName);
-    public delegate void OnLogArguments<TSession>(TSession? instance, params NamedArgument[] arguments);
-    public delegate void OnExecutionException<TSession>(TSession? instance, Exception exception, params NamedArgument[] arguments);
-    public delegate void OnExecutionResult<TSession>(TSession? instance, string? result);
-    public delegate void OnExecitionFinished<TSession>(TSession? instance);
+    public delegate void OnLogArguments<TSession>(TSession? instance, string className, string methodName, params NamedArgument[] arguments);
+    public delegate void OnExecutionException<TSession>(TSession? instance, string className, string methodName, Exception exception, params NamedArgument[] arguments);
+    public delegate void OnExecutionResult<TSession>(TSession? instance, string className, string methodName, string? result);
+    public delegate void OnExecitionFinished<TSession>(TSession? instance, string className, string methodName);
     public class ExecutionHandler<TSession>
     {
         private ExecutionHandler? _noneGeneric;
@@ -20,10 +20,10 @@ namespace NetDecorator
         public ExecutionHandler ToNoneGeneric() => _noneGeneric ??= new ExecutionHandler
         {
             OnStart = (className, methodName) => OnStart(className, methodName),
-            OnException = OnException == null ? null : (instance, exception, arguments) => OnException((TSession?)instance, exception, arguments),
-            OnResult = OnResult == null ? null : (instance, result) => OnResult((TSession?)instance, result),
-            OnStop = (instance) => OnStop((TSession?)instance),
-            OnLogArguments = OnLogArguments == null ? null : (instance, arguments) => OnLogArguments((TSession?)instance, arguments)
+            OnException = OnException == null ? null : (instance, className, methodName, exception, arguments) => OnException((TSession?)instance, className, methodName, exception, arguments),
+            OnResult = OnResult == null ? null : (instance, className, methodName, result) => OnResult((TSession?)instance, className, methodName, result),
+            OnStop = (instance, className, methodName) => OnStop((TSession?)instance, className, methodName),
+            OnLogArguments = OnLogArguments == null ? null : (instance, className, methodName, arguments) => OnLogArguments((TSession?)instance, className, methodName, arguments)
         };
     }
     public class ExecutionHandler : ExecutionHandler<object>

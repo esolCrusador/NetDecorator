@@ -81,23 +81,23 @@ namespace NetDecorator.Tests
                 return methodName;
             },
             OnLogArguments = LogArgumentsEnabled
-                ? (state, arguments) =>
+                ? (state, className, methodName, arguments) =>
                 {
                     ArgumentLogs.Add(arguments);
                     Events.Add($"args:{state}");
                 }
                 : null,
             OnResult = IncludeResultAndExceptionHandlers
-                ? (state, result) => Events.Add($"result:{state}={result}")
+                ? (state, className, methodName, result) => Events.Add($"result:{state}={result}")
                 : null,
             OnException = IncludeResultAndExceptionHandlers
-                ? (state, exception, arguments) =>
+                ? (state, className, methodName, exception, arguments) =>
                 {
                     Events.Add($"ex:{state}:{exception.Message}");
                     ExceptionArgumentLogs.Add(arguments);
                 }
                 : null,
-            OnStop = state => Events.Add($"stop:{state}")
+            OnStop = (state, className, methodName) => Events.Add($"stop:{state}")
         };
     }
 
@@ -218,7 +218,7 @@ namespace NetDecorator.Tests
             var handler = new ExecutionHandler<string>
             {
                 OnStart = (className, methodName) => methodName,
-                OnStop = state => { }
+                OnStop = (state, className, methodName) => { }
             };
 
             var noneGeneric = handler.ToNoneGeneric();
@@ -235,18 +235,18 @@ namespace NetDecorator.Tests
             var handler = new ExecutionHandler<string>
             {
                 OnStart = (className, methodName) => { events.Add($"start:{methodName}"); return "session"; },
-                OnLogArguments = (state, arguments) => events.Add($"args:{state}:{arguments.Length}"),
-                OnResult = (state, result) => events.Add($"result:{state}={result}"),
-                OnException = (state, exception, arguments) => events.Add($"ex:{state}:{exception.Message}:{arguments.Length}"),
-                OnStop = state => events.Add($"stop:{state}")
+                OnLogArguments = (state, className, methodName, arguments) => events.Add($"args:{state}:{arguments.Length}"),
+                OnResult = (state, className, methodName, result) => events.Add($"result:{state}={result}"),
+                OnException = (state, className, methodName, exception, arguments) => events.Add($"ex:{state}:{exception.Message}:{arguments.Length}"),
+                OnStop = (state, className, methodName) => events.Add($"stop:{state}")
             };
 
             var noneGeneric = handler.ToNoneGeneric();
             var state = noneGeneric.OnStart("Greeter", "Greet");
-            noneGeneric.OnLogArguments!(state, new NamedArgument("name", "World"));
-            noneGeneric.OnResult!(state, "Hello World");
-            noneGeneric.OnException!(state, new InvalidOperationException("boom"), new NamedArgument("name", "boom"));
-            noneGeneric.OnStop(state);
+            noneGeneric.OnLogArguments!(state, "Greeter", "Greet", new NamedArgument("name", "World"));
+            noneGeneric.OnResult!(state, "Greeter", "Greet", "Hello World");
+            noneGeneric.OnException!(state, "Greeter", "Greet", new InvalidOperationException("boom"), new NamedArgument("name", "boom"));
+            noneGeneric.OnStop(state, "Greeter", "Greet");
 
             events.Should().ContainInOrder("start:Greet", "args:session:1", "result:session=Hello World", "ex:session:boom:1", "stop:session");
             noneGeneric.Should().BeSameAs(handler.ToNoneGeneric());
@@ -265,16 +265,16 @@ namespace NetDecorator.Tests
             var handler = new ExecutionHandler
             {
                 OnStart = (className, methodName) => null,
-                OnStop = state => { }
+                OnStop = (state, className, methodName) => { }
             };
 
             // OnLogArguments is null: the argument list must not be evaluated at all —
             // no NamedArgument construction, no params array, no boxing.
-            handler.OnLogArguments?.Invoke(null, new NamedArgument("name", Probe()));
+            handler.OnLogArguments?.Invoke(null, "Greeter", "Greet", new NamedArgument("name", Probe()));
             evaluations.Should().Be(0);
 
-            handler.OnLogArguments = (state, arguments) => { };
-            handler.OnLogArguments?.Invoke(null, new NamedArgument("name", Probe()));
+            handler.OnLogArguments = (state, className, methodName, arguments) => { };
+            handler.OnLogArguments?.Invoke(null, "Greeter", "Greet", new NamedArgument("name", Probe()));
             evaluations.Should().Be(1);
         }
 
@@ -301,9 +301,9 @@ namespace NetDecorator.Tests
                     public ExecutionHandler OnExecution() => new ExecutionHandler
                     {
                         OnStart = (className, methodName) => methodName,
-                        OnResult = (state, result) => { },
-                        OnException = (state, exception, arguments) => { },
-                        OnStop = state => { }
+                        OnResult = (state, className, methodName, result) => { },
+                        OnException = (state, className, methodName, exception, arguments) => { },
+                        OnStop = (state, className, methodName) => { }
                     };
                 }
 
@@ -326,9 +326,9 @@ namespace NetDecorator.Tests
             var generatedText = generated[0];
             generatedText.Should().Contain("using NetDecorator;");
             generatedText.Should().Contain("public class GreeterDecorated : IGreeter");
-            generatedText.Should().Contain("executionHandler.OnLogArguments?.Invoke(decoratorState, new NamedArgument(\"name\", (object?)name));");
-            generatedText.Should().Contain("executionHandler.OnResult?.Invoke(decoratorState, result?.ToString())");
-            generatedText.Should().Contain("executionHandler.OnException?.Invoke(decoratorState, ex, new NamedArgument(\"name\", (object?)name))");
+            generatedText.Should().Contain("executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument(\"name\", (object?)name));");
+            generatedText.Should().Contain("executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), result?.ToString())");
+            generatedText.Should().Contain("executionHandler.OnException?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), ex, new NamedArgument(\"name\", (object?)name))");
             generatedText.Should().Contain("catch (global::System.Exception ex)");
             generatedText.Should().Contain("new global::System.ArgumentNullException(");
             // Parameterless Ping must not carry an argument-logging call.
@@ -355,7 +355,7 @@ namespace NetDecorator.Tests
                         public ExecutionHandler OnExecution() => new ExecutionHandler
                         {
                             OnStart = (className, methodName) => methodName,
-                            OnStop = state => { }
+                            OnStop = (state, className, methodName) => { }
                         };
                     }
 

@@ -1,6 +1,6 @@
 name: Publish to NuGet
 
-# Push a tag like v1.0.0 to publish. The tag version overrides the central
+# Push a tag like v1.0.4 to publish. The tag version overrides the central
 # Directory.Build.props Version - keep them in sync.
 #
 # Authentication: NuGet Trusted Publishing (OIDC) - no stored API key.

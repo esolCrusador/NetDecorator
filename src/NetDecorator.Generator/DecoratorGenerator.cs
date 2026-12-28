@@ -124,13 +124,13 @@ namespace NetDecorator.Generator
         // Conditional argument logging: the null-conditional call does not evaluate
         // its arguments when OnLogArguments is unset, so no NamedArgument objects
         // are allocated on the hot path. Omitted entirely for parameterless methods.
-        private static string GenerateLogArgumentsCall(IMethodSymbol method)
+        private static string GenerateLogArgumentsCall(IMethodSymbol method, string className)
         {
             if (method.Parameters.Length == 0)
                 return "";
 
             var argumentList = string.Join(", ", method.Parameters.Select(p => $"new NamedArgument(\"{p.Name}\", (object?){p.Name})"));
-            return $"\n            executionHandler.OnLogArguments?.Invoke(decoratorState, {argumentList});";
+            return $"\n            executionHandler.OnLogArguments?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), {argumentList});";
         }
 
         private string GenerateMethod(IMethodSymbol method, string className)
@@ -165,12 +165,12 @@ namespace NetDecorator.Generator
             string returnStatement = $"return result{(method.ReturnType.IsValueType ? "" : "!")};";
             const string resultAssignment = "var result = ";
             var returnType = (INamedTypeSymbol)method.ReturnType;
-            string resultHandling = $"executionHandler.OnResult?.Invoke(decoratorState, result{(returnType.IsGenericType && returnType.TypeArguments[0].IsValueType ? "" : "?")}.ToString());";
+            string resultHandling = $"executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), result{(returnType.IsGenericType && returnType.TypeArguments[0].IsValueType ? "" : "?")}.ToString());";
 
             if (method.ReturnType.ToDisplayString() == "System.Threading.Tasks.Task" || method.ReturnType.ToDisplayString() == "System.Threading.Tasks.ValueTask")
                 return $@"
             var executionHandler = _decorator.OnExecution();
-            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method)}
+            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
             {{
@@ -178,17 +178,17 @@ namespace NetDecorator.Generator
             }}
             catch (global::System.Exception ex)
             {{
-                executionHandler.OnException?.Invoke(decoratorState, ex{exceptionArguments});
+                executionHandler.OnException?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), ex{exceptionArguments});
                 throw;
             }}
             finally
             {{
-                executionHandler.OnStop(decoratorState);
+                executionHandler.OnStop(decoratorState, nameof({className}), nameof({method.Name}));
             }}";
             else
                 return $@"
             var executionHandler = _decorator.OnExecution();
-            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method)}
+            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
             {{
@@ -198,12 +198,12 @@ namespace NetDecorator.Generator
             }}
             catch (global::System.Exception ex)
             {{
-                executionHandler.OnException?.Invoke(decoratorState, ex{exceptionArguments});
+                executionHandler.OnException?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), ex{exceptionArguments});
                 throw;
             }}
             finally
             {{
-                executionHandler.OnStop(decoratorState);
+                executionHandler.OnStop(decoratorState, nameof({className}), nameof({method.Name}));
             }}";
         }
 
@@ -213,29 +213,29 @@ namespace NetDecorator.Generator
             {
                 return $@"
             var executionHandler = _decorator.OnExecution();
-            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method)}
+            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
             {{
                 var result = _decorated.{method.Name}({arguments});
-                executionHandler.OnResult?.Invoke(decoratorState, result{(method.ReturnType.IsValueType ? "" : "?")}.ToString());
+                executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), result{(method.ReturnType.IsValueType ? "" : "?")}.ToString());
                 return result{(method.ReturnType.IsValueType ? "" : "!")};
             }}
             catch (global::System.Exception ex)
             {{
-                executionHandler.OnException?.Invoke(decoratorState, ex{exceptionArguments});
+                executionHandler.OnException?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), ex{exceptionArguments});
                 throw;
             }}
             finally
             {{
-                executionHandler.OnStop(decoratorState);
+                executionHandler.OnStop(decoratorState, nameof({className}), nameof({method.Name}));
             }}";
             }
             else
             {
                 return $@"
             var executionHandler = _decorator.OnExecution();
-            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method)}
+            var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
             {{
@@ -243,12 +243,12 @@ namespace NetDecorator.Generator
             }}
             catch (global::System.Exception ex)
             {{
-                executionHandler.OnException?.Invoke(decoratorState, ex{exceptionArguments});
+                executionHandler.OnException?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), ex{exceptionArguments});
                 throw;
             }}
             finally
             {{
-                executionHandler.OnStop(decoratorState);
+                executionHandler.OnStop(decoratorState, nameof({className}), nameof({method.Name}));
             }}";
             }
         }
