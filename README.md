@@ -25,10 +25,9 @@ public class TracingDecorator : IDecorator
     public ExecutionHandler OnExecution() => new()
     {
         OnStart = (className, methodName) => Source.StartActivity(methodName),
-        OnResult = (state, result) => { },
         OnException = (state, exception, arguments) =>
             (state as Activity)?.SetStatus(ActivityStatusCode.Error),
-        OnStop = state => (state as Activity)?.Stop()
+        OnStop = state => (state as Activity)?.Dispose()
     };
 }
 ```
@@ -92,6 +91,17 @@ IGreeter greeter = new GreeterDecorated(new Greeter(), new TracingDecorator());
 var greeting = greeter.Greet("World"); // traced via ActivitySource
 ```
 
+With Microsoft.Extensions.DependencyInjection, register the wrapper in place
+of the interface:
+
+```csharp
+services.AddSingleton<TracingDecorator>();
+services.AddScoped<Greeter>();
+services.AddScoped<IGreeter>(sp => new GreeterDecorated(
+    sp.GetRequiredService<Greeter>(),
+    sp.GetRequiredService<TracingDecorator>()));
+```
+
 ## How it works
 
 The package ships two things in one NuGet package:
@@ -104,7 +114,7 @@ The package ships two things in one NuGet package:
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.0.0" />
+<PackageReference Include="NetDecorator" Version="1.0.3" />
 ```
 
 ## License

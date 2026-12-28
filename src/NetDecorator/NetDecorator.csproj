@@ -4,12 +4,13 @@
     <TargetFrameworks>netstandard2.0;net8.0;net10.0;net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Description>Source-generated decorators driven by execution hooks: mark a class with [GenerateDecorator(typeof(MyDecorator))] and the generator emits an XxxDecorated wrapper that runs your decorator around every interface call (tracing, logging, metrics, ...).</Description>
-    <PackageTags>decorator;source-generator;interception;aop;tracing;logging;metrics</PackageTags>
+    <PackageTags>decorator;source-generator;interception;aop;tracing;logging;metrics;roslyn;opentelemetry;zero-reflection</PackageTags>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <Authors>Boris Sotsky (esolCrusador)</Authors>
     <Owners>esolCrusador</Owners>
     <Copyright>Copyright (c) Boris Sotsky</Copyright>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <DevelopmentDependency>false</DevelopmentDependency>
   </PropertyGroup>
 
   <ItemGroup>
