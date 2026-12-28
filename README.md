@@ -173,7 +173,7 @@ The package ships two things in one NuGet package:
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.0.4" />
+<PackageReference Include="NetDecorator" Version="1.1.0" />
 ```
 
 ## License
