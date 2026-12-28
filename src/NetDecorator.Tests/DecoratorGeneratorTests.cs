@@ -13,6 +13,9 @@ namespace NetDecorator.Tests
         string Greet(string name);
         Task<string> GreetAsync(string name);
         void Boom(string reason);
+        Task DoWorkAsync(string name);
+        ValueTask<string> GreetValueAsync(string name);
+        ValueTask PingValueAsync(string name);
         void Ping();
     }
 
@@ -30,6 +33,22 @@ namespace NetDecorator.Tests
 
         public void Boom(string reason) => throw new ArgumentException(reason, nameof(reason));
 
+        public async Task DoWorkAsync(string name)
+        {
+            await Task.Yield();
+        }
+
+        public async ValueTask<string> GreetValueAsync(string name)
+        {
+            await Task.Yield();
+            return name == "boom" ? throw new InvalidOperationException("boom") : $"Hello {name}";
+        }
+
+        public async ValueTask PingValueAsync(string name)
+        {
+            await Task.Yield();
+        }
+
         public void Ping()
         {
         }
@@ -38,9 +57,15 @@ namespace NetDecorator.Tests
     /// <summary>Records every hook invocation. The method name is carried as session state.</summary>
     public class RecordingDecorator : IDecorator
     {
-        public RecordingDecorator(bool logArguments = true) => LogArgumentsEnabled = logArguments;
+        public RecordingDecorator(bool logArguments = true, bool includeResultAndExceptionHandlers = true)
+        {
+            LogArgumentsEnabled = logArguments;
+            IncludeResultAndExceptionHandlers = includeResultAndExceptionHandlers;
+        }
 
         public bool LogArgumentsEnabled { get; }
+
+        public bool IncludeResultAndExceptionHandlers { get; }
 
         public List<string> Events { get; } = new();
 
@@ -62,12 +87,16 @@ namespace NetDecorator.Tests
                     Events.Add($"args:{state}");
                 }
                 : null,
-            OnResult = (state, result) => Events.Add($"result:{state}={result}"),
-            OnException = (state, exception, arguments) =>
-            {
-                Events.Add($"ex:{state}:{exception.Message}");
-                ExceptionArgumentLogs.Add(arguments);
-            },
+            OnResult = IncludeResultAndExceptionHandlers
+                ? (state, result) => Events.Add($"result:{state}={result}")
+                : null,
+            OnException = IncludeResultAndExceptionHandlers
+                ? (state, exception, arguments) =>
+                {
+                    Events.Add($"ex:{state}:{exception.Message}");
+                    ExceptionArgumentLogs.Add(arguments);
+                }
+                : null,
             OnStop = state => Events.Add($"stop:{state}")
         };
     }
@@ -103,6 +132,28 @@ namespace NetDecorator.Tests
 
             result.Should().Be("Hello World");
             decorator.Events.Should().ContainInOrder("start:Greeter.GreetAsync", "args:GreetAsync", "result:GreetAsync=Hello World", "stop:GreetAsync");
+        }
+
+        [Fact]
+        public async Task AsyncShapes_TaskValueTaskAndValueTaskOfResult()
+        {
+            var decorator = new RecordingDecorator(logArguments: true);
+            var decorated = CreateDecorated(decorator);
+
+            await decorated.DoWorkAsync("World");
+            (await decorated.GreetValueAsync("World")).Should().Be("Hello World");
+            await decorated.PingValueAsync("World");
+
+            var act = async () => await decorated.GreetValueAsync("boom");
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
+
+            decorator.Events.Should().ContainInOrder(
+                "start:Greeter.DoWorkAsync", "args:DoWorkAsync", "stop:DoWorkAsync",
+                "start:Greeter.GreetValueAsync", "args:GreetValueAsync", "result:GreetValueAsync=Hello World", "stop:GreetValueAsync",
+                "start:Greeter.PingValueAsync", "args:PingValueAsync", "stop:PingValueAsync",
+                "start:Greeter.GreetValueAsync", "args:GreetValueAsync", "ex:GreetValueAsync:boom", "stop:GreetValueAsync");
+            decorator.ExceptionArgumentLogs.Should().ContainSingle()
+                .Which.Should().ContainSingle().Which.Should().Be(new NamedArgument("name", "boom"));
         }
 
         [Fact]
@@ -145,6 +196,39 @@ namespace NetDecorator.Tests
         }
 
         [Fact]
+        public async Task OptionalHandlers_Omitted_StillDelegatesAndRethrows()
+        {
+            var decorator = new RecordingDecorator(logArguments: false, includeResultAndExceptionHandlers: false);
+            var decorated = CreateDecorated(decorator);
+
+            decorated.Greet("World").Should().Be("Hello World");
+            (await decorated.GreetAsync("World")).Should().Be("Hello World");
+            var act = () => decorated.Greet("boom");
+            act.Should().Throw<InvalidOperationException>().WithMessage("boom");
+
+            decorator.Events.Should().ContainInOrder(
+                "start:Greeter.Greet", "stop:Greet",
+                "start:Greeter.GreetAsync", "stop:GreetAsync",
+                "start:Greeter.Greet", "stop:Greet");
+        }
+
+        [Fact]
+        public void ToNoneGeneric_NullOptionalHandlers_StayNull()
+        {
+            var handler = new ExecutionHandler<string>
+            {
+                OnStart = (className, methodName) => methodName,
+                OnStop = state => { }
+            };
+
+            var noneGeneric = handler.ToNoneGeneric();
+
+            noneGeneric.OnResult.Should().BeNull();
+            noneGeneric.OnException.Should().BeNull();
+            noneGeneric.OnLogArguments.Should().BeNull();
+        }
+
+        [Fact]
         public void ToNoneGeneric_MapsAllDelegates()
         {
             var events = new List<string>();
@@ -160,12 +244,38 @@ namespace NetDecorator.Tests
             var noneGeneric = handler.ToNoneGeneric();
             var state = noneGeneric.OnStart("Greeter", "Greet");
             noneGeneric.OnLogArguments!(state, new NamedArgument("name", "World"));
-            noneGeneric.OnResult(state, "Hello World");
-            noneGeneric.OnException(state, new InvalidOperationException("boom"), new NamedArgument("name", "boom"));
+            noneGeneric.OnResult!(state, "Hello World");
+            noneGeneric.OnException!(state, new InvalidOperationException("boom"), new NamedArgument("name", "boom"));
             noneGeneric.OnStop(state);
 
             events.Should().ContainInOrder("start:Greet", "args:session:1", "result:session=Hello World", "ex:session:boom:1", "stop:session");
             noneGeneric.Should().BeSameAs(handler.ToNoneGeneric());
+        }
+
+        [Fact]
+        public void NullConditional_OnLogArguments_DoesNotEvaluateArgumentsWhenNull()
+        {
+            var evaluations = 0;
+            object? Probe()
+            {
+                evaluations++;
+                return "x";
+            }
+
+            var handler = new ExecutionHandler
+            {
+                OnStart = (className, methodName) => null,
+                OnStop = state => { }
+            };
+
+            // OnLogArguments is null: the argument list must not be evaluated at all —
+            // no NamedArgument construction, no params array, no boxing.
+            handler.OnLogArguments?.Invoke(null, new NamedArgument("name", Probe()));
+            evaluations.Should().Be(0);
+
+            handler.OnLogArguments = (state, arguments) => { };
+            handler.OnLogArguments?.Invoke(null, new NamedArgument("name", Probe()));
+            evaluations.Should().Be(1);
         }
 
         [Fact]
@@ -180,6 +290,9 @@ namespace NetDecorator.Tests
                 {
                     string Greet(string name);
                     Task<string> GreetAsync(string name);
+                    Task DoWorkAsync(string name);
+                    ValueTask<string> GreetValueAsync(string name);
+                    ValueTask PingValueAsync(string name);
                     void Ping();
                 }
 
@@ -199,6 +312,9 @@ namespace NetDecorator.Tests
                 {
                     public string Greet(string name) => name;
                     public Task<string> GreetAsync(string name) => Task.FromResult(name);
+                    public Task DoWorkAsync(string name) => Task.CompletedTask;
+                    public ValueTask<string> GreetValueAsync(string name) => new ValueTask<string>(name);
+                    public ValueTask PingValueAsync(string name) => default;
                     public void Ping() { }
                 }
                 """;
@@ -211,9 +327,55 @@ namespace NetDecorator.Tests
             generatedText.Should().Contain("using NetDecorator;");
             generatedText.Should().Contain("public class GreeterDecorated : IGreeter");
             generatedText.Should().Contain("executionHandler.OnLogArguments?.Invoke(decoratorState, new NamedArgument(\"name\", (object?)name));");
+            generatedText.Should().Contain("executionHandler.OnResult?.Invoke(decoratorState, result?.ToString())");
+            generatedText.Should().Contain("executionHandler.OnException?.Invoke(decoratorState, ex, new NamedArgument(\"name\", (object?)name))");
+            generatedText.Should().Contain("catch (global::System.Exception ex)");
+            generatedText.Should().Contain("new global::System.ArgumentNullException(");
             // Parameterless Ping must not carry an argument-logging call.
             var pingSection = generatedText.Substring(generatedText.IndexOf("void Ping", StringComparison.Ordinal));
             pingSection.Should().NotContain("OnLogArguments?.Invoke");
+        }
+
+        [Fact]
+        public void Driver_NamespacedSource_DeduplicatesUsings()
+        {
+            var source = """
+                using System;
+                using NetDecorator;
+
+                namespace Sample
+                {
+                    public interface IGreeter
+                    {
+                        string Greet(string name);
+                    }
+
+                    public class MyDecorator : IDecorator
+                    {
+                        public ExecutionHandler OnExecution() => new ExecutionHandler
+                        {
+                            OnStart = (className, methodName) => methodName,
+                            OnStop = state => { }
+                        };
+                    }
+
+                    [GenerateDecorator(typeof(MyDecorator))]
+                    public class Greeter : IGreeter
+                    {
+                        public string Greet(string name) => name;
+                    }
+                }
+                """;
+
+            var (generated, compilationErrors) = RunGenerator(source);
+
+            compilationErrors.Should().BeEmpty();
+            generated.Should().ContainSingle();
+            var generatedText = generated[0];
+            // Decorator and interface share the Sample namespace: exactly one using.
+            generatedText.Split("using Sample;").Should().HaveCount(2);
+            generatedText.Split("using System;").Should().HaveCount(2);
+            generatedText.Should().Contain("namespace Sample");
         }
 
         [Fact]

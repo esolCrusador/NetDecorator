@@ -8,8 +8,8 @@ class. Each generated method runs your decorator's hooks around the real call:
 
 - `OnStart(className, methodName)` — runs before the call, returns session state
 - `OnLogArguments(state, arguments)` — optional; runs after `OnStart` (see below)
-- `OnResult(state, result)` — runs after a successful call
-- `OnException(state, exception, arguments)` — runs when the call throws
+- `OnResult(state, result)` — optional; runs after a successful call
+- `OnException(state, exception, arguments)` — optional; runs when the call throws
 - `OnStop(state)` — always runs last (`finally`)
 
 Your decorator implements the single-method `IDecorator` interface and returns
@@ -51,8 +51,10 @@ OnLogArguments = (state, arguments) =>
     Console.WriteLine(string.Join(", ", arguments.Select(a => $"{a.Name}={a.Value}")))
 ```
 
-On the exception path the same named arguments are passed to `OnException`
-(built only inside `catch`, as exceptions are the rare path).
+The same applies to the other optional hooks: `OnResult` and `OnException` are
+invoked conditionally, so an unset handler never triggers `result.ToString()` or
+the exception-path argument list. On the exception path the named arguments are
+built only inside `catch`, as exceptions are the rare path.
 
 ## Use cases
 
