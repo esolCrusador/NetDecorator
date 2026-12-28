@@ -7,3 +7,6 @@ artifacts/
 # NCrunch per-user caches and temp projects
 .NCrunch_*/
 nCrunchTemp_*.csproj
+
+# BenchmarkDotNet outputs
+BenchmarkDotNet.Artifacts/

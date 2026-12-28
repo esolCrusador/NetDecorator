@@ -153,13 +153,20 @@ var greeting = greeter.Greet("World"); // traced via ActivitySource
 ```
 
 With Microsoft.Extensions.DependencyInjection, register the wrapper in place
-of the interface and let the container activate it through its constructor:
+of the interface and let the container activate it through its constructor.
+For stateless services, prefer `AddSingleton` to avoid per-request
+allocations (`AddScoped` and `AddTransient` are also supported when your
+dependencies require them):
 
 ```csharp
 services.AddSingleton<TracingDecorator>();
-services.AddScoped<Greeter>();
-services.AddScoped<IGreeter, GreeterDecorated>();
+services.AddSingleton<Greeter>();
+services.AddSingleton<IGreeter, GreeterDecorated>();
 ```
+
+If the decorated service depends on scoped resources, register that chain
+as scoped instead — never capture a scoped dependency inside a singleton
+wrapper.
 
 ## How it works
 
@@ -173,12 +180,83 @@ The package ships two things in one NuGet package:
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.1.1" />
+<PackageReference Include="NetDecorator" Version="1.1.2" />
 ```
+
+## Benchmarks
+
+Measured with [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet)
+in [`benchmarks/NetDecorator.Benchmarks`](https://github.com/esolCrusador/NetDecorator/tree/main/benchmarks/NetDecorator.Benchmarks)
+on .NET 10 (Intel Core i7-1355U laptop): three interleaved sync/async runs
+with 60 s cooldown pauses between cycles to avoid thermal throttling. The
+values below are representative — all three runs converged within ~1–2 ns
+per row. Reproduce them with `bash benchmarks/run-benchmarks.sync-then-async-x3.sh`
+(see the benchmarks README for details); your absolute numbers will vary
+with hardware.
+
+### Synchronous call
+
+`CalculateTotal(3, 12.5m)` — the method itself allocates nothing, so the
+0 B baseline attributes every byte to the scenario under test:
+
+| Method | Mean | Ratio | Allocated |
+|---|---:|---:|---:|
+| DirectCall (baseline) | 11.64 ns | 1.00 | 0 B |
+| NetDecorator_NoOp | 18.11 ns | 1.56 | 0 B |
+| ReflectionProxy_NoOp (DispatchProxy) | 39.28 ns | 3.38 | 120 B |
+| NetDecorator_Metrics | 60.98 ns | 5.24 | 104 B |
+| NetDecorator_Tracing_Disabled | 77.89 ns | 6.70 | 136 B |
+| NetDecorator_Logging | 129.51 ns | 11.14 | 544 B |
+| NetDecorator_Tracing_Enabled | 231.38 ns | 19.90 | 552 B |
+
+### Asynchronous call
+
+`FormatReceiptAsync(42, "Ada")` returning `Task<string>` — the 120 B
+baseline is the completed task plus the receipt string it carries:
+
+| Method | Mean | Ratio | Allocated |
+|---|---:|---:|---:|
+| DirectCall (baseline) | 29.43 ns | 1.00 | 120 B |
+| NetDecorator_NoOp | 34.09 ns | 1.16 | 192 B |
+| ReflectionProxy_NoOp (DispatchProxy) | 43.75 ns | 1.49 | 184 B |
+| NetDecorator_Metrics | 81.51 ns | 2.77 | 304 B |
+| NetDecorator_Tracing_Disabled | 103.86 ns | 3.54 | 328 B |
+| NetDecorator_Logging | 150.86 ns | 5.14 | 744 B |
+| NetDecorator_Tracing_Enabled | 249.03 ns | 8.48 | 744 B |
+
+### What the numbers prove
+
+- **~6 ns of wrapper overhead and 0 B extra allocation on sync calls.**
+  `NetDecorator_NoOp` adds just ~6.5 ns (18.11 ns vs 11.64 ns) and zero
+  bytes of heap allocation over `DirectCall` — and is 2.2× faster than the
+  `DispatchProxy` reflection proxy (39.28 ns), which boxes its arguments
+  and allocates 120 B per call.
+- **~5 ns of wrapper overhead on async calls.** On `Task<T>` methods the
+  no-op decorator adds only ~4.7 ns and 72 B (192 B vs 120 B) — the
+  standard `Task<T>` state-machine box any `async` method needs in order
+  to await and run its `finally` hooks. It still beats `DispatchProxy`
+  (43.75 ns).
+- **The wrapper is negligible next to the telemetry work itself.** The
+  generated wrapper costs ~5–6 ns; recording a histogram (~61 ns row),
+  formatted argument logging (~130 ns) and sustaining a live OpenTelemetry
+  `Activity` (~230 ns) cost an order of magnitude more. You pay for the
+  observability you opt into, not for the interception.
+
+> **Engineering guidance: trace I/O boundaries, never tight loops.**
+> An enabled `Activity` span adds ~220 ns and ~550 B per call (sync rows:
+> 231.38 ns / 552 B vs 11.64 ns / 0 B) — that is `System.Diagnostics.Activity`
+> creating, tagging, and disposing the span, which any OpenTelemetry
+> pipeline pays. Even with no listener attached, checking for one costs
+> ~66 ns and 136 B (`NetDecorator_Tracing_Disabled`). Across an async I/O
+> operation that takes milliseconds, ~0.22 µs is completely invisible; in a
+> tight synchronous loop run millions of times, it is avoidable CPU and GC
+> pressure. Decorate asynchronous service/I/O boundaries (HTTP calls,
+> database queries, message handlers) with tracing; for hot inner helpers
+> prefer lightweight `Meter` metrics — or don't decorate them at all.
 
 ## License
 
-Apache-2.0 — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](https://github.com/esolCrusador/NetDecorator/blob/main/LICENSE).
 
 ## Author
 
