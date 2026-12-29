@@ -26,22 +26,29 @@ real call:
 - `OnException(state, className, methodName, exception, arguments)` — optional; runs when the call throws
 - `OnStop(state, className, methodName)` — always runs last (`finally`)
 
-Your decorator implements the single-method `IDecorator` interface and returns
-an `ExecutionHandler` per execution:
+Your decorator implements the single-property `IDecorator` interface and exposes
+its cached `ExecutionHandler` through the `ExecutionHandler` get-only property (initialized
+once, reused on every call):
 
 ```csharp
+using System.Diagnostics;
 using NetDecorator;
 
 public class TracingDecorator : IDecorator
 {
     private static readonly ActivitySource Source = new("MyApp");
 
-    public ExecutionHandler OnExecution() => new()
+    // Initialized once: the same handler instance is returned on every
+    // call (never allocate a fresh handler per invocation).
+    public ExecutionHandler ExecutionHandler { get; } = new ExecutionHandler<Activity>
     {
-        OnStart = (className, methodName) => Source.StartActivity(methodName),
-        OnException = (state, className, methodName, exception, arguments) =>
-            (state as Activity)?.SetStatus(ActivityStatusCode.Error),
-        OnStop = (state, className, methodName) => (state as Activity)?.Dispose()
+        OnStart = (className, methodName) => Source.StartActivity($"{className}.{methodName}"),
+        OnException = (activity, _, _, exception, _) =>
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            activity?.AddException(exception);
+        },
+        OnStop = (activity, _, _) => activity?.Dispose()
     };
 }
 ```
@@ -89,7 +96,7 @@ public class GreeterDecorated : IGreeter
 
     public string Greet(string name)
     {
-        var executionHandler = _decorator.OnExecution();
+        var executionHandler = _decorator.ExecutionHandler;
         var decoratorState = executionHandler.OnStart(nameof(Greeter), nameof(Greet));
         executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument("name", (object?)name));
 
@@ -180,7 +187,7 @@ The package ships two things in one NuGet package:
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.1.2" />
+<PackageReference Include="NetDecorator" Version="1.2.0" />
 ```
 
 ## Benchmarks

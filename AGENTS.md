@@ -12,11 +12,11 @@
   ~66 ns / 136 B. Across millisecond async I/O that is invisible; in a hot
   loop it is pure CPU/GC pressure. In hot paths use `Meter` metrics or skip
   decoration entirely.
-- Cache the `ExecutionHandler`: build it once (static or instance field)
-  and return the same instance from `OnExecution()`. Never allocate a fresh
-  (generic) handler per call — conversion to the non-generic handler is
-  implicit, but it builds/caches its forwarding shell per instance, so a
-  fresh handler per call still allocates per call.
+- Initialize the handler once: `public ExecutionHandler ExecutionHandler { get; }`
+  via an auto-property initializer or a constructor assignment. Never use
+  a computed `=> new() { ... }` property body — conversion to the
+  non-generic handler is implicit, but it builds/caches its forwarding
+  shell per instance, so a fresh handler per call still allocates per call.
 - Register both the concrete service and the generated `XxxDecorated`
   wrapper in DI (`services.AddSingleton<MyDecorator>();`
   `services.AddSingleton<MyService>();`

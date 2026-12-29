@@ -21,7 +21,7 @@ public interface IOrderProcessor
 /// </summary>
 public abstract class BenchmarkDecorator : IDecorator
 {
-    public abstract ExecutionHandler OnExecution();
+    public abstract ExecutionHandler ExecutionHandler { get; }
 }
 
 [GenerateDecorator(typeof(BenchmarkDecorator))]
@@ -35,15 +35,14 @@ public class OrderProcessor : IOrderProcessor
 
 public sealed class NoOpDecorator : BenchmarkDecorator
 {
-    // Cached: a real decorator builds its handler once, so OnExecution()
-    // must not allocate the handler (or its forwarding shell) per call.
-    private static readonly ExecutionHandler Handler = new()
+    // Initialized once per decorator instance: a real decorator builds its
+    // handler once, so reading ExecutionHandler must not allocate the handler (or
+    // its forwarding shell) per call.
+    public override ExecutionHandler ExecutionHandler { get; } = new()
     {
         OnStart = (_, _) => null,
         OnStop = (_, _, _) => { }
     };
-
-    public override ExecutionHandler OnExecution() => Handler;
 }
 
 public sealed class MetricsDecorator : BenchmarkDecorator
@@ -55,7 +54,7 @@ public sealed class MetricsDecorator : BenchmarkDecorator
     private static readonly Histogram<double> Duration = Meter.CreateHistogram<double>(
         "decorator.duration", unit: "ms", description: "Decorated call duration");
 
-    private static readonly ExecutionHandler Handler = new ExecutionHandler<long>
+    public override ExecutionHandler ExecutionHandler { get; } = new ExecutionHandler<long>
     {
         OnStart = (_, _) => Stopwatch.GetTimestamp(),
         OnStop = (start, className, methodName) =>
@@ -64,8 +63,6 @@ public sealed class MetricsDecorator : BenchmarkDecorator
             Duration.Record(elapsed.TotalMilliseconds, new KeyValuePair<string, object?>("method", $"{className}.{methodName}"));
         }
     };
-
-    public override ExecutionHandler OnExecution() => Handler;
 }
 
 public sealed class TracingDecorator : BenchmarkDecorator
@@ -76,12 +73,12 @@ public sealed class TracingDecorator : BenchmarkDecorator
     // would still allocate on every call.
     private static readonly ConcurrentDictionary<KeyValuePair<string, string>, string> ActivityNames = new();
 
-    private readonly ExecutionHandler _handler;
+    public override ExecutionHandler ExecutionHandler { get; }
 
     public TracingDecorator(string sourceName)
     {
         var source = new ActivitySource(sourceName);
-        _handler = new ExecutionHandler<Activity?>
+        ExecutionHandler = new ExecutionHandler<Activity?>
         {
             OnStart = (className, methodName) => source.StartActivity(
                 ActivityNames.GetOrAdd(
@@ -96,16 +93,15 @@ public sealed class TracingDecorator : BenchmarkDecorator
         };
     }
 
-    public override ExecutionHandler OnExecution() => _handler;
 }
 
 public sealed class LoggingDecorator : BenchmarkDecorator
 {
-    private readonly ExecutionHandler _handler;
+    public override ExecutionHandler ExecutionHandler { get; }
 
     public LoggingDecorator(TextWriter writer)
     {
-        _handler = new ExecutionHandler
+        ExecutionHandler = new ExecutionHandler
         {
             OnStart = (_, _) => null,
             OnLogArguments = (_, _, methodName, arguments) =>
@@ -115,7 +111,6 @@ public sealed class LoggingDecorator : BenchmarkDecorator
         };
     }
 
-    public override ExecutionHandler OnExecution() => _handler;
 }
 
 /// <summary>

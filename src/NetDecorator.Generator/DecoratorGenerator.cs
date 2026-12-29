@@ -169,7 +169,7 @@ namespace NetDecorator.Generator
 
             if (method.ReturnType.ToDisplayString() == "System.Threading.Tasks.Task" || method.ReturnType.ToDisplayString() == "System.Threading.Tasks.ValueTask")
                 return $@"
-            var executionHandler = _decorator.OnExecution();
+            var executionHandler = _decorator.ExecutionHandler;
             var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
@@ -187,7 +187,7 @@ namespace NetDecorator.Generator
             }}";
             else
                 return $@"
-            var executionHandler = _decorator.OnExecution();
+            var executionHandler = _decorator.ExecutionHandler;
             var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
@@ -212,7 +212,7 @@ namespace NetDecorator.Generator
             if (hasReturnValue)
             {
                 return $@"
-            var executionHandler = _decorator.OnExecution();
+            var executionHandler = _decorator.ExecutionHandler;
             var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try
@@ -234,7 +234,7 @@ namespace NetDecorator.Generator
             else
             {
                 return $@"
-            var executionHandler = _decorator.OnExecution();
+            var executionHandler = _decorator.ExecutionHandler;
             var decoratorState = executionHandler.OnStart(nameof({className}), nameof({method.Name}));{GenerateLogArgumentsCall(method, className)}
 
             try

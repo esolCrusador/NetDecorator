@@ -60,13 +60,10 @@ namespace NetDecorator.Tests
     {
         public RecordingDecorator(bool logArguments = true, bool includeResultAndExceptionHandlers = true)
         {
-            LogArgumentsEnabled = logArguments;
-            IncludeResultAndExceptionHandlers = includeResultAndExceptionHandlers;
+            ExecutionHandler = BuildHandler(logArguments, includeResultAndExceptionHandlers);
         }
 
-        public bool LogArgumentsEnabled { get; set; }
-
-        public bool IncludeResultAndExceptionHandlers { get; set; }
+        public ExecutionHandler ExecutionHandler { get; }
 
         public List<string> Events { get; } = new();
 
@@ -74,24 +71,24 @@ namespace NetDecorator.Tests
 
         public List<NamedArgument[]> ExceptionArgumentLogs { get; } = new();
 
-        public ExecutionHandler OnExecution() => new()
+        private ExecutionHandler BuildHandler(bool logArguments, bool includeResultAndExceptionHandlers) => new()
         {
             OnStart = (className, methodName) =>
             {
                 Events.Add($"start:{className}.{methodName}");
                 return methodName;
             },
-            OnLogArguments = LogArgumentsEnabled
+            OnLogArguments = logArguments
                 ? (state, className, methodName, arguments) =>
                 {
                     ArgumentLogs.Add(arguments);
                     Events.Add($"args:{state}");
                 }
                 : null,
-            OnResult = IncludeResultAndExceptionHandlers
+            OnResult = includeResultAndExceptionHandlers
                 ? (state, className, methodName, result) => Events.Add($"result:{state}={result}")
                 : null,
-            OnException = IncludeResultAndExceptionHandlers
+            OnException = includeResultAndExceptionHandlers
                 ? (state, className, methodName, exception, arguments) =>
                 {
                     Events.Add($"ex:{state}:{exception.Message}");
@@ -112,16 +109,20 @@ namespace NetDecorator.Tests
         // via constructor activation, exactly as in the README quick start.
         // xUnit creates a fresh test-class instance per test, so the provider
         // (and the decorator's recorded events) start clean for every test.
-        public DecoratorGeneratorTests()
-        {
-            var services = new ServiceCollection();
-            services.AddSingleton(_decorator);
-            services.AddScoped<Greeter>();
-            services.AddScoped<IGreeter, GreeterDecorated>();
-            _serviceProvider = services.BuildServiceProvider();
-        }
+        public DecoratorGeneratorTests() => _serviceProvider = CreateProvider(_decorator);
 
         private IGreeter CreateDecorated() => _serviceProvider.GetRequiredService<IGreeter>();
+
+        // Variant tests (no argument logging / no optional handlers) need
+        // their own decorator configuration, hence their own provider.
+        private static ServiceProvider CreateProvider(RecordingDecorator decorator)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(decorator);
+            services.AddScoped<Greeter>();
+            services.AddScoped<IGreeter, GreeterDecorated>();
+            return services.BuildServiceProvider();
+        }
 
         public void Dispose() => _serviceProvider.Dispose();
 
@@ -187,15 +188,15 @@ namespace NetDecorator.Tests
         [Fact]
         public void NullOnLogArguments_StillWorksAndNeverLogsArguments()
         {
-            _decorator.LogArgumentsEnabled = false;
-
-            var decorated = CreateDecorated();
+            using var provider = CreateProvider(new RecordingDecorator(logArguments: false));
+            var decorator = provider.GetRequiredService<RecordingDecorator>();
+            var decorated = provider.GetRequiredService<IGreeter>();
 
             var result = decorated.Greet("World");
 
             result.Should().Be("Hello World");
-            _decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "result:Greet=Hello World", "stop:Greet");
-            _decorator.ArgumentLogs.Should().BeEmpty();
+            decorator.Events.Should().ContainInOrder("start:Greeter.Greet", "result:Greet=Hello World", "stop:Greet");
+            decorator.ArgumentLogs.Should().BeEmpty();
         }
 
         [Fact]
@@ -212,17 +213,17 @@ namespace NetDecorator.Tests
         [Fact]
         public async Task OptionalHandlers_Omitted_StillDelegatesAndRethrows()
         {
-            _decorator.LogArgumentsEnabled = false;
-            _decorator.IncludeResultAndExceptionHandlers = false;
-
-            var decorated = CreateDecorated();
+            using var provider = CreateProvider(
+                new RecordingDecorator(logArguments: false, includeResultAndExceptionHandlers: false));
+            var decorator = provider.GetRequiredService<RecordingDecorator>();
+            var decorated = provider.GetRequiredService<IGreeter>();
 
             decorated.Greet("World").Should().Be("Hello World");
             (await decorated.GreetAsync("World")).Should().Be("Hello World");
             var act = () => decorated.Greet("boom");
             act.Should().Throw<InvalidOperationException>().WithMessage("boom");
 
-            _decorator.Events.Should().ContainInOrder(
+            decorator.Events.Should().ContainInOrder(
                 "start:Greeter.Greet", "stop:Greet",
                 "start:Greeter.GreetAsync", "stop:GreetAsync",
                 "start:Greeter.Greet", "stop:Greet");
@@ -314,7 +315,7 @@ namespace NetDecorator.Tests
 
                 public class MyDecorator : IDecorator
                 {
-                    public ExecutionHandler OnExecution() => new ExecutionHandler
+                    public ExecutionHandler ExecutionHandler { get; } = new ExecutionHandler
                     {
                         OnStart = (className, methodName) => methodName,
                         OnResult = (state, className, methodName, result) => { },
@@ -368,7 +369,7 @@ namespace NetDecorator.Tests
 
                     public class MyDecorator : IDecorator
                     {
-                        public ExecutionHandler OnExecution() => new ExecutionHandler
+                        public ExecutionHandler ExecutionHandler { get; } = new ExecutionHandler
                         {
                             OnStart = (className, methodName) => methodName,
                             OnStop = (state, className, methodName) => { }

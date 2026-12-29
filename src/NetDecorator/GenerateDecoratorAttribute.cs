@@ -2,7 +2,7 @@ namespace NetDecorator
 {
     /// <summary>
     /// Marks a class for <c>XxxDecorated</c> wrapper generation driven by the
-    /// <paramref name="decorator"/> type's <see cref="IDecorator.OnExecution"/> handler.
+    /// <paramref name="decorator"/> type's <see cref="IDecorator.ExecutionHandler"/> handler.
     /// </summary>
     /// <remarks>
     /// Decorate service boundaries (public APIs, I/O entry points, message
