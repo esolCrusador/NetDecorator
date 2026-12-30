@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Columns;
 using NetDecorator;
@@ -145,18 +146,22 @@ public class NoOpProxy : DispatchProxy
         }
         catch (TargetInvocationException ex) when (ex.InnerException != null)
         {
-            // Reflection wraps synchronous throws in TargetInvocationException; unwrap so
-            // callers see the real exception. Faults from asynchronous execution are not
+            // Reflection wraps synchronous throws in TargetInvocationException; unwrap
+            // (preserving the original stack trace) so callers see the real exception.
+            // Faults from asynchronous execution are not
             // seen here — they travel inside the returned Task and surface at the caller's await.
             OnStopHook();
-            throw ex.InnerException;
+            ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw; // unreachable — Throw() never returns
         }
 
         // Async methods: wrap the task so the stop hook runs on completion.
         // (DispatchProxy has a single synchronous Invoke — there is no async
         // overload; completion-aware interception must wrap the task.)
-        if (result is Task task && targetMethod!.ReturnType.IsGenericType)
-            return WrapAsync(task, targetMethod.ReturnType);
+        if (result is Task task)
+            return targetMethod!.ReturnType.IsGenericType
+                ? WrapAsync(task, targetMethod.ReturnType)
+                : WrapNonGenericAsync(task);
 
         OnStopHook();
         return result;
@@ -178,6 +183,18 @@ public class NoOpProxy : DispatchProxy
         try
         {
             return await task.ConfigureAwait(false);
+        }
+        finally
+        {
+            OnStopHook();
+        }
+    }
+
+    private static async Task WrapNonGenericAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
         }
         finally
         {

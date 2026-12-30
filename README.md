@@ -196,10 +196,13 @@ Measured with [BenchmarkDotNet](https://github.com/dotnet/BenchmarkDotNet)
 in [`benchmarks/NetDecorator.Benchmarks`](https://github.com/esolCrusador/NetDecorator/tree/main/benchmarks/NetDecorator.Benchmarks)
 on .NET 10 (Intel Core i7-1355U laptop): three interleaved sync/async runs
 with 60 s cooldown pauses between cycles to avoid thermal throttling. The
-values below are representative — all three runs converged within ~1–2 ns
-per row. Reproduce them with `bash benchmarks/run-benchmarks.sync-then-async-x3.sh`
-(see the benchmarks README for details); your absolute numbers will vary
-with hardware.
+values below are the medians of the three runs, which converged within
+~1–2 ns per row — a single run may still differ by a few ns. Reproduce them
+with `bash benchmarks/run-benchmarks.sync-then-async-x3.sh` (see the
+benchmarks README for details); your absolute numbers will vary with
+hardware. The async scenario returns an already-completed task
+(`Task.FromResult`): it measures wrapper overhead around task-returning
+calls, not asynchronous I/O.
 
 ### Synchronous call
 
