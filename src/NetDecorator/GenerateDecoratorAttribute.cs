@@ -1,7 +1,8 @@
 namespace NetDecorator
 {
     /// <summary>
-    /// Marks a class for <c>%ServiceName%Decorated</c> wrapper generation driven by the
+    /// Marks a class for <c>{ServiceName}Decorated</c> wrapper generation
+    /// (e.g., <c>GreeterDecorated</c> for <c>IGreeter</c>) driven by the
     /// <paramref name="decorator"/> type's <see cref="IDecorator.ExecutionHandler"/> handler.
     /// </summary>
     /// <remarks>

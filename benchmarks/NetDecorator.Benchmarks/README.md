@@ -66,8 +66,9 @@ bash benchmarks/run-benchmarks.sync-then-async-x3.sh
 
 ## Results
 
-Representative numbers from 3× interleaved runs with cooldown pauses on
-.NET 10 (Intel Core i7-1355U) — converged within ~1–2 ns per row across
-runs — are published in the [Benchmarks section of the root README](../../README.md#benchmarks),
+Median values from 3× interleaved runs with 60 s cooldown pauses on
+.NET 10 (Intel Core i7-1355U) are published in the
+[Benchmarks section of the root README](../../README.md#benchmarks)
+(individual BenchmarkDotNet reports live in `benchmarks/results/`),
 including what they prove about wrapper overhead (~6 ns / 0 B sync,
-~5 ns async) and guidance on tracing I/O boundaries vs tight loops.
+~6 ns async) and guidance on tracing I/O boundaries vs tight loops.
