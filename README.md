@@ -5,7 +5,7 @@ services with lifecycle hooks for OpenTelemetry tracing, logging, and
 metrics — compiled directly into plain C# wrapper classes at build time.
 
 - **Zero runtime reflection** — a Roslyn source generator emits strongly
-  typed `XxxDecorated` wrappers at compile time: no proxies, no IL emit,
+  typed `%ServiceName%Decorated` wrappers at compile time: no proxies, no IL emit,
   no startup penalty.
 - **Native AOT & trimming friendly** — the runtime types and the generated
   code use no reflection, so they compose with Native AOT and aggressive
@@ -16,7 +16,7 @@ metrics — compiled directly into plain C# wrapper classes at build time.
   a hook is registered (see below).
 
 Mark a class with `[GenerateDecorator(typeof(MyDecorator))]` and the
-generator emits an `XxxDecorated` wrapper for every non-`System` interface
+generator emits an `%ServiceName%Decorated` wrapper for every non-`System` interface
 of that class. Each generated method runs your decorator's hooks around the
 real call:
 
@@ -182,12 +182,12 @@ The package ships two things in one NuGet package:
 - the runtime types (`IDecorator`, `ExecutionHandler`, `GenerateDecoratorAttribute`)
   for `netstandard2.0`, `net8.0`, `net10.0`, and `net11.0`;
 - a Roslyn source generator (`analyzers/dotnet/cs`) that emits the
-  `XxxDecorated` wrappers at compile time.
+  `%ServiceName%Decorated` wrappers at compile time.
 
 Reference the package as usual — no extra analyzer wiring needed:
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.2.0" />
+<PackageReference Include="NetDecorator" Version="1.2.1" />
 ```
 
 ## Benchmarks
@@ -208,13 +208,13 @@ with hardware.
 
 | Method | Mean | Ratio | Allocated |
 |---|---:|---:|---:|
-| DirectCall (baseline) | 11.64 ns | 1.00 | 0 B |
-| NetDecorator_NoOp | 18.11 ns | 1.56 | 0 B |
-| ReflectionProxy_NoOp (DispatchProxy) | 39.28 ns | 3.38 | 120 B |
-| NetDecorator_Metrics | 60.98 ns | 5.24 | 104 B |
-| NetDecorator_Tracing_Disabled | 77.89 ns | 6.70 | 136 B |
-| NetDecorator_Logging | 129.51 ns | 11.14 | 544 B |
-| NetDecorator_Tracing_Enabled | 231.38 ns | 19.90 | 552 B |
+| DirectCall (baseline) | 12.01 ns | 1.00 | 0 B |
+| NetDecorator_NoOp | 17.68 ns | 1.50 | 0 B |
+| ReflectionProxy_NoOp (DispatchProxy) | 45.38 ns | 3.81 | 120 B |
+| NetDecorator_Metrics | 61.26 ns | 5.11 | 104 B |
+| NetDecorator_Tracing_Disabled | 78.63 ns | 6.53 | 136 B |
+| NetDecorator_Logging | 137.01 ns | 11.43 | 544 B |
+| NetDecorator_Tracing_Enabled | 229.53 ns | 19.15 | 552 B |
 
 ### Asynchronous call
 
@@ -223,38 +223,38 @@ baseline is the completed task plus the receipt string it carries:
 
 | Method | Mean | Ratio | Allocated |
 |---|---:|---:|---:|
-| DirectCall (baseline) | 29.43 ns | 1.00 | 120 B |
-| NetDecorator_NoOp | 34.09 ns | 1.16 | 192 B |
-| ReflectionProxy_NoOp (DispatchProxy) | 43.75 ns | 1.49 | 184 B |
-| NetDecorator_Metrics | 81.51 ns | 2.77 | 304 B |
-| NetDecorator_Tracing_Disabled | 103.86 ns | 3.54 | 328 B |
-| NetDecorator_Logging | 150.86 ns | 5.14 | 744 B |
-| NetDecorator_Tracing_Enabled | 249.03 ns | 8.48 | 744 B |
+| DirectCall (baseline) | 31.53 ns | 1.00 | 120 B |
+| NetDecorator_NoOp | 37.76 ns | 1.23 | 192 B |
+| ReflectionProxy_NoOp (DispatchProxy) | 72.96 ns | 2.33 | 256 B |
+| NetDecorator_Metrics | 82.08 ns | 2.70 | 304 B |
+| NetDecorator_Tracing_Disabled | 108.16 ns | 3.47 | 328 B |
+| NetDecorator_Logging | 151.63 ns | 4.84 | 744 B |
+| NetDecorator_Tracing_Enabled | 264.89 ns | 8.74 | 744 B |
 
 ### What the numbers prove
 
 - **~6 ns of wrapper overhead and 0 B extra allocation on sync calls.**
-  `NetDecorator_NoOp` adds just ~6.5 ns (18.11 ns vs 11.64 ns) and zero
-  bytes of heap allocation over `DirectCall` — and is 2.2× faster than the
-  `DispatchProxy` reflection proxy (39.28 ns), which boxes its arguments
+  `NetDecorator_NoOp` adds just ~5.7 ns (17.68 ns vs 12.01 ns) and zero
+  bytes of heap allocation over `DirectCall` — and is 2.6× faster than the
+  `DispatchProxy` reflection proxy (45.38 ns), which boxes its arguments
   and allocates 120 B per call.
-- **~5 ns of wrapper overhead on async calls.** On `Task<T>` methods the
-  no-op decorator adds only ~4.7 ns and 72 B (192 B vs 120 B) — the
+- **~6 ns of wrapper overhead on async calls.** On `Task<T>` methods the
+  no-op decorator adds only ~6.2 ns and 72 B (192 B vs 120 B) — the
   standard `Task<T>` state-machine box any `async` method needs in order
   to await and run its `finally` hooks. It still beats `DispatchProxy`
-  (43.75 ns).
+  (72.96 ns, 256 B), whose async path must wrap the task to await it.
 - **The wrapper is negligible next to the telemetry work itself.** The
-  generated wrapper costs ~5–6 ns; recording a histogram (~61 ns row),
-  formatted argument logging (~130 ns) and sustaining a live OpenTelemetry
-  `Activity` (~230 ns) cost an order of magnitude more. You pay for the
+  generated wrapper costs ~6 ns; recording a histogram (~61 ns row),
+  formatted argument logging (~140–150 ns) and sustaining a live OpenTelemetry
+  `Activity` (~230–265 ns) cost an order of magnitude more. You pay for the
   observability you opt into, not for the interception.
 
 > **Engineering guidance: trace I/O boundaries, never tight loops.**
 > An enabled `Activity` span adds ~220 ns and ~550 B per call (sync rows:
-> 231.38 ns / 552 B vs 11.64 ns / 0 B) — that is `System.Diagnostics.Activity`
+> 229.53 ns / 552 B vs 12.01 ns / 0 B) — that is `System.Diagnostics.Activity`
 > creating, tagging, and disposing the span, which any OpenTelemetry
 > pipeline pays. Even with no listener attached, checking for one costs
-> ~66 ns and 136 B (`NetDecorator_Tracing_Disabled`). Across an async I/O
+> ~70 ns and 136 B (`NetDecorator_Tracing_Disabled`). Across an async I/O
 > operation that takes milliseconds, ~0.22 µs is completely invisible; in a
 > tight synchronous loop run millions of times, it is avoidable CPU and GC
 > pressure. Decorate asynchronous service/I/O boundaries (HTTP calls,

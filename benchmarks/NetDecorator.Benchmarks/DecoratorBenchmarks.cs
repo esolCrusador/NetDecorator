@@ -116,6 +116,9 @@ public sealed class LoggingDecorator : BenchmarkDecorator
 /// <summary>
 /// Reflection proxy via <see cref="DispatchProxy"/>: every call goes through
 /// <see cref="MethodBase.Invoke(object, object[])"/> with empty start/stop hooks.
+/// DispatchProxy has a single synchronous <c>Invoke</c> (no async overload),
+/// so async interception is emulated inside it: a <c>Task</c> result is wrapped
+/// in an async helper that awaits it and runs the stop hook on completion.
 /// </summary>
 // Not sealed: DispatchProxy requires the proxy base type to be inheritable.
 public class NoOpProxy : DispatchProxy
@@ -135,13 +138,46 @@ public class NoOpProxy : DispatchProxy
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         OnStartHook();
+        object? result;
         try
         {
-            return targetMethod!.Invoke(_target, args);
+            result = targetMethod!.Invoke(_target, args);
         }
         catch (TargetInvocationException ex) when (ex.InnerException != null)
         {
+            // Reflection wraps synchronous throws in TargetInvocationException; unwrap so
+            // callers see the real exception. Faults from asynchronous execution are not
+            // seen here — they travel inside the returned Task and surface at the caller's await.
+            OnStopHook();
             throw ex.InnerException;
+        }
+
+        // Async methods: wrap the task so the stop hook runs on completion.
+        // (DispatchProxy has a single synchronous Invoke — there is no async
+        // overload; completion-aware interception must wrap the task.)
+        if (result is Task task && targetMethod!.ReturnType.IsGenericType)
+            return WrapAsync(task, targetMethod.ReturnType);
+
+        OnStopHook();
+        return result;
+    }
+
+    private static readonly ConcurrentDictionary<Type, Func<Task, Task>> AsyncWrappers = new();
+
+    private static Task WrapAsync(Task task, Type returnType)
+        => AsyncWrappers.GetOrAdd(returnType, static tt =>
+            (Func<Task, Task>)typeof(NoOpProxy)
+                .GetMethod(nameof(WrapAsyncGeneric), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(tt.GetGenericArguments()[0])
+                .CreateDelegate(typeof(Func<Task, Task>)))(task);
+
+    private static Task WrapAsyncGeneric<T>(Task task) => WrapAsyncCore((Task<T>)task);
+
+    private static async Task<T> WrapAsyncCore<T>(Task<T> task)
+    {
+        try
+        {
+            return await task.ConfigureAwait(false);
         }
         finally
         {
