@@ -17,7 +17,7 @@
   a computed `=> new() { ... }` property body — conversion to the
   non-generic handler is implicit, but it builds/caches its forwarding
   shell per instance, so a fresh handler per call still allocates per call.
-- Register both the concrete service and the generated `XxxDecorated`
+- Register both the concrete service and the generated `{ServiceName}Decorated`
   wrapper in DI (`services.AddSingleton<MyDecorator>();`
   `services.AddSingleton<MyService>();`
   `services.AddSingleton<IMyService, MyServiceDecorated>();`) — the wrapper
