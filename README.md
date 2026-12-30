@@ -1,34 +1,63 @@
 # NetDecorator
 
-Zero-reflection, Roslyn-generated method decorators for .NET. Wrap your
-services with lifecycle hooks for OpenTelemetry tracing, logging, and
-metrics — compiled directly into plain C# wrapper classes at build time.
+**Real decorators, not runtime interception magic.**
 
-- **Zero runtime reflection** — a Roslyn source generator emits strongly
-  typed `%ServiceName%Decorated` wrappers at compile time: no proxies, no IL emit,
-  no startup penalty.
-- **Native AOT & trimming friendly** — the runtime types and the generated
-  code use no reflection, so they compose with Native AOT and aggressive
-  trimming (your decorator's own code permitting).
-- **Zero happy-path argument allocations** — optional hooks are invoked
-  through null-conditional calls (`?.Invoke`), so `NamedArgument`
-  construction, boxing, and the `params` array are skipped entirely unless
-  a hook is registered (see below).
+NetDecorator brings the classic Gang of Four Decorator pattern to modern .NET
+using compile-time Roslyn source generation. Mark a service with
+`[GenerateDecorator(typeof(MyDecorator))]`, and the compiler emits an ordinary,
+strongly typed C# decorator class for each implemented interface — wiring up
+lifecycle hooks for OpenTelemetry tracing, logging, and metrics with zero
+runtime reflection.
 
-Mark a class with `[GenerateDecorator(typeof(MyDecorator))]` and the
-generator emits an `%ServiceName%Decorated` wrapper for every non-`System` interface
-of that class. Each generated method runs your decorator's hooks around the
-real call:
+**No magic. Just generated C#.**
 
-- `OnStart(className, methodName)` — runs before the call, returns session state
-- `OnLogArguments(state, className, methodName, arguments)` — optional; runs after `OnStart` (see below)
-- `OnResult(state, className, methodName, result)` — optional; runs after a successful call
-- `OnException(state, className, methodName, exception, arguments)` — optional; runs when the call throws
-- `OnStop(state, className, methodName)` — always runs last (`finally`)
+- **Zero runtime reflection** — no `DispatchProxy`, no `Reflection.Emit`, no
+  dynamic proxy pipeline, and no startup codegen penalty.
+- **What you see is what the compiler sees** — generated decorators are plain
+  C# files you can inspect, code-review, and step through in the debugger.
+- **Minimal runtime overhead** — ~6 ns and 0 B extra allocation on sync calls
+  (see [Benchmarks](#benchmarks)).
+- **Native AOT & trimming friendly** — neither the runtime library nor the
+  generated wrappers use reflection (subject to your decorator's own code).
+- **Production-tested design** — the underlying implementation has run in a
+  real-world modular monolith for ~2 years as internal tracing infrastructure.
 
-Your decorator implements the single-property `IDecorator` interface and exposes
-its cached `ExecutionHandler` through the `ExecutionHandler` get-only property (initialized
-once, reused on every call):
+## Quick Start
+
+Install the single NuGet package (runtime types + Roslyn source generator):
+
+```bash
+dotnet add package NetDecorator
+```
+
+```xml
+<PackageReference Include="NetDecorator" Version="1.2.1" />
+```
+
+Annotate a service class and use the generated `{InterfaceName}Decorated`
+wrapper (leading `I` stripped) anywhere the interface is consumed:
+
+```csharp
+using NetDecorator;
+
+public interface IGreeter
+{
+    string Greet(string name);
+}
+
+[GenerateDecorator(typeof(TracingDecorator))]
+public class Greeter : IGreeter
+{
+    public string Greet(string name) => $"Hello {name}";
+}
+
+// GreeterDecorated is generated at compile time and implements IGreeter:
+IGreeter greeter = new GreeterDecorated(new Greeter(), new TracingDecorator());
+var greeting = greeter.Greet("World");
+```
+
+Implement your decorator once by exposing a cached `ExecutionHandler` on
+`IDecorator`:
 
 ```csharp
 using System.Diagnostics;
@@ -53,80 +82,117 @@ public class TracingDecorator : IDecorator
 }
 ```
 
-## Argument logging without the allocation
+With `Microsoft.Extensions.DependencyInjection`, register the concrete service,
+the decorator, and the generated wrapper in place of the interface. For
+stateless services, prefer `AddSingleton` to avoid per-request wrapper
+allocations (`AddScoped` and `AddTransient` are also supported when your
+dependencies require them):
 
-`OnLogArguments` is optional. Generated code invokes it through a
-null-conditional call right after `OnStart`:
+```csharp
+services.AddSingleton<TracingDecorator>();
+services.AddSingleton<Greeter>();
+services.AddSingleton<IGreeter, GreeterDecorated>();
+```
+
+If the decorated service depends on scoped resources, register that chain as
+scoped instead — never capture a scoped dependency inside a singleton wrapper.
+
+## Why NetDecorator
+
+Cross-cutting concerns in .NET — tracing, structured logging, metrics — are
+usually implemented in one of two ways:
+
+1. **Hand-written decorators** — clean, fast, and explicit, but tedious to keep
+   in sync every time an interface changes.
+2. **Runtime interception** (`DispatchProxy`, Castle DynamicProxy,
+   `Reflection.Emit`, IL weavers) — removes boilerplate by introducing an
+   opaque runtime layer that boxes arguments, invokes methods through
+   reflection or dynamically emitted IL, complicates stack traces, and often
+   conflicts with Native AOT and trimming.
+
+NetDecorator takes a third path: **generate the hand-written GoF Decorator at
+compile time.**
+
+- **Strongly typed wrapper classes** — every generated class implements the
+  target interface directly and forwards each call via normal, strongly typed
+  C# method invocations.
+- **No reflection or dynamic codegen** — no `MethodBase.Invoke`, no
+  `object[]` argument packing on the call path, no runtime proxy generation.
+- **Zero happy-path argument allocations** — optional hooks are called through
+  null-conditional delegates (`?.Invoke`), so `NamedArgument` construction,
+  boxing, and the `params` array are never evaluated unless a hook is actually
+  registered.
+- **AOT and trimming friendly by architecture** — because interception is just
+  plain C# compiled ahead of time, there is nothing for the trimmer or Native
+  AOT compiler to guess about in NetDecorator itself.
+
+### Intentionally narrow scope
+
+NetDecorator is not a general-purpose AOP framework and is not meant to hide
+business logic behind interception layers. Business logic belongs explicitly in
+your domain code; NetDecorator is built for cross-cutting infrastructure
+concerns — distributed tracing, logging, metrics, and auditing — where the
+classic Decorator pattern fits cleanly without adding framework magic.
+
+## How it works
+
+The `NetDecorator` NuGet package bundles two components together — no extra
+analyzer package or build wiring required:
+
+1. **Runtime library** (`IDecorator`, `ExecutionHandler`,
+   `ExecutionHandler<TSession>`, `NamedArgument`,
+   `GenerateDecoratorAttribute`).
+2. **Roslyn source generator** (`analyzers/dotnet/cs`) that inspects classes
+   marked with `[GenerateDecorator(typeof(MyDecorator))]` and emits one
+   wrapper class per non-`System` interface (for example, `IGreeter` →
+   `GreeterDecorated`).
+
+### Execution hooks
+
+Each generated method runs your decorator's hooks around the inner call:
+
+- `OnStart(className, methodName)` — required; runs before the call and returns
+  optional session state (`TSession?`, e.g., an `Activity` or timestamp).
+- `OnLogArguments(state, className, methodName, arguments)` — optional; runs
+  after `OnStart` for methods with parameters.
+- `OnResult(state, className, methodName, result)` — optional; runs after a
+  successful call that returns a value.
+- `OnException(state, className, methodName, exception, arguments)` — optional;
+  runs inside `catch` before rethrowing.
+- `OnStop(state, className, methodName)` — required; always runs last in
+  `finally`.
+
+`ExecutionHandler<TSession>` implicitly converts to the non-generic
+`ExecutionHandler` and caches the forwarding wrapper on first conversion.
+Initialize `IDecorator.ExecutionHandler` once (in an auto-property initializer
+or constructor) so the same handler instance is reused across every call.
+
+### Zero-allocation optional hooks
+
+`OnLogArguments`, `OnResult`, and `OnException` are invoked through
+null-conditional calls (`?.Invoke`):
 
 ```csharp
 executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument("name", (object?)name));
 ```
 
-When no logger is registered the delegate is null and the `NamedArgument`
-objects are never created — argument logging costs nothing on the hot path.
-Register it only in environments that need call-argument traces:
+When `OnLogArguments` is `null`, C# short-circuits before evaluating the
+argument list — no `NamedArgument` structs, no boxing, and no `params` array
+are allocated on the hot path. Enable it only where you want argument traces:
 
 ```csharp
 OnLogArguments = (state, className, methodName, arguments) =>
     Console.WriteLine(string.Join(", ", arguments.Select(a => $"{a.Name}={a.Value}")))
 ```
 
-The same applies to the other optional hooks: `OnResult` and `OnException` are
-invoked conditionally, so an unset handler never triggers `result.ToString()` or
-the exception-path argument list. On the exception path the named arguments are
-built only inside `catch`, as exceptions are the rare path.
+The same holds for `OnResult` (skips `result?.ToString()` when unset) and
+`OnException` (named arguments are only constructed inside `catch`, on the rare
+exception path).
 
-## What gets generated
-
-The wrapper is plain, readable C# — stepping into a decorated call in the
-debugger lands in code that looks hand-written (excerpt for one method;
-usings and `#nullable` directives omitted):
-
-```csharp
-public class GreeterDecorated : IGreeter
-{
-    private readonly Greeter _decorated;
-    private readonly TracingDecorator _decorator;
-
-    public GreeterDecorated(Greeter decorated, TracingDecorator decorator)
-    {
-        _decorated = decorated ?? throw new global::System.ArgumentNullException(nameof(decorated));
-        _decorator = decorator ?? throw new global::System.ArgumentNullException(nameof(decorator));
-    }
-
-    public string Greet(string name)
-    {
-        var executionHandler = _decorator.ExecutionHandler;
-        var decoratorState = executionHandler.OnStart(nameof(Greeter), nameof(Greet));
-        executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument("name", (object?)name));
-
-        try
-        {
-            var result = _decorated.Greet(name);
-            executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), result?.ToString());
-            return result!;
-        }
-        catch (global::System.Exception ex)
-        {
-            executionHandler.OnException?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), ex, new NamedArgument("name", (object?)name));
-            throw;
-        }
-        finally
-        {
-            executionHandler.OnStop(decoratorState, nameof(Greeter), nameof(Greet));
-        }
-    }
-}
-```
-
-Calling a decorated method costs the same as calling a hand-written
-wrapper that invokes the same hooks — there is no proxy or reflection in
-the call path.
-
-## Use cases
+### Use cases and samples
 
 Because every concern is just a set of hooks, one decorator can combine
-use cases, and different decorated classes can use different decorators:
+concerns, and different services can use different decorators:
 
 | Sample | Shows |
 |---|---|
@@ -138,57 +204,96 @@ use cases, and different decorated classes can use different decorators:
 Runnable samples with tests live in the companion repository
 [NetDecorator.Samples](https://github.com/esolCrusador/NetDecorator.Samples).
 
-## Quick start
+## Generated code transparency
+
+**What you see is what the compiler sees.**
+
+With runtime proxies, the interception pipeline lives behind framework
+internals and dynamically generated types. With NetDecorator, the wrapper is an
+ordinary `.g.cs` source file compiled alongside the rest of your project:
+
+- **Inspectable** — review exactly how calls are forwarded, awaited, and
+  wrapped, with zero hidden runtime plumbing.
+- **Compiler-checked** — `csc` compiles the generated C# with the same type,
+  nullability, and interface-implementation checks it applies to your own code.
+  (Visibility does not make generated code infallible, but mismatches surface
+  as normal compiler diagnostics at build time rather than runtime surprises.)
+- **Debuggable** — stepping into a decorated call in Visual Studio, Rider, or
+  VS Code lands directly in readable generated C# rather than opaque proxy
+  frames.
+
+For the `IGreeter` / `Greeter` / `TracingDecorator` example above in namespace
+`MyApp`, the generator emits `GreeterDecorated.g.cs`:
 
 ```csharp
+// <auto-generated/>
+#nullable enable
+using System;
+using System.Threading.Tasks;
 using NetDecorator;
-
-public interface IGreeter
+using MyApp;
+namespace MyApp
 {
-    string Greet(string name);
-}
+    public class GreeterDecorated : IGreeter
+    {
+        private readonly Greeter _decorated;
+        private readonly TracingDecorator _decorator;
 
-[GenerateDecorator(typeof(TracingDecorator))]
-public class Greeter : IGreeter
-{
-    public string Greet(string name) => $"Hello {name}";
-}
+        public GreeterDecorated(Greeter decorated, TracingDecorator decorator)
+        {
+            _decorated = decorated ?? throw new global::System.ArgumentNullException(nameof(decorated));
+            _decorator = decorator ?? throw new global::System.ArgumentNullException(nameof(decorator));
+        }
 
-// Use the generated wrapper anywhere the interface is consumed:
-IGreeter greeter = new GreeterDecorated(new Greeter(), new TracingDecorator());
-var greeting = greeter.Greet("World"); // traced via ActivitySource
+        public string Greet(string name)
+        {
+            var executionHandler = _decorator.ExecutionHandler;
+            var decoratorState = executionHandler.OnStart(nameof(Greeter), nameof(Greet));
+            executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument("name", (object?)name));
+
+            try
+            {
+                var result = _decorated.Greet(name);
+                executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), result?.ToString());
+                return result!;
+            }
+            catch (global::System.Exception ex)
+            {
+                executionHandler.OnException?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), ex, new NamedArgument("name", (object?)name));
+                throw;
+            }
+            finally
+            {
+                executionHandler.OnStop(decoratorState, nameof(Greeter), nameof(Greet));
+            }
+        }
+    }
+}
 ```
 
-With Microsoft.Extensions.DependencyInjection, register the wrapper in place
-of the interface and let the container activate it through its constructor.
-For stateless services, prefer `AddSingleton` to avoid per-request
-allocations (`AddScoped` and `AddTransient` are also supported when your
-dependencies require them):
-
-```csharp
-services.AddSingleton<TracingDecorator>();
-services.AddSingleton<Greeter>();
-services.AddSingleton<IGreeter, GreeterDecorated>();
-```
-
-If the decorated service depends on scoped resources, register that chain
-as scoped instead — never capture a scoped dependency inside a singleton
-wrapper.
-
-## How it works
-
-The package ships two things in one NuGet package:
-
-- the runtime types (`IDecorator`, `ExecutionHandler`, `GenerateDecoratorAttribute`)
-  for `netstandard2.0`, `net8.0`, `net10.0`, and `net11.0`;
-- a Roslyn source generator (`analyzers/dotnet/cs`) that emits the
-  `%ServiceName%Decorated` wrappers at compile time.
-
-Reference the package as usual — no extra analyzer wiring needed:
+To inspect generated files on disk, enable MSBuild's built-in flag in your
+project file (or browse them directly under **Dependencies → Analyzers →
+NetDecorator.Generator** in your IDE):
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.2.1" />
+<PropertyGroup>
+  <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+</PropertyGroup>
 ```
+
+## Production Usage
+
+NetDecorator's underlying generator and runtime design were not written as a
+weekend prototype. The implementation has been running in production inside a
+real-world modular monolith for approximately two years, powering the
+application's internal tracing infrastructure and providing cross-cutting
+instrumentation across modules.
+
+This public package (`NetDecorator`) is an extraction of that internal
+implementation into a standalone open-source library. While the public NuGet
+package itself is newly released, the core pattern, execution-hook model, and
+source-generation approach are backed by two years of real production
+engineering experience.
 
 ## Benchmarks
 
@@ -264,10 +369,65 @@ baseline is the completed task plus the receipt string it carries:
 > database queries, message handlers) with tracing; for hot inner helpers
 > prefer lightweight `Meter` metrics — or don't decorate them at all.
 
-## License
+## Supported features and limitations
 
-Apache-2.0 — see [LICENSE](https://github.com/esolCrusador/NetDecorator/blob/main/LICENSE).
+### Supported
 
-## Author
+- Synchronous methods (`void` and value/reference return types).
+- Asynchronous methods returning `Task`, `Task<T>`, `ValueTask`, and
+  `ValueTask<T>` (awaited with `.ConfigureAwait(false)` so `OnResult`,
+  `OnException`, and `OnStop` run on actual completion).
+- Multiple non-`System` interfaces on a single decorated class (one generated
+  wrapper per interface).
+- Inherited interface methods (single-level inheritance).
+- Types in named namespaces and in the global namespace.
+- Strongly typed session state via `ExecutionHandler<TSession>` with cached
+  implicit conversion to `ExecutionHandler`.
+- Constructor-activated wrappers compatible with any DI container.
+
+### Current limitations
+
+- **Methods only** — interface properties, indexers, and events are not
+  generated.
+- **Plain parameters only** — `ref`, `out`, and `in` parameter modifiers are
+  not currently preserved in generated signatures.
+- **Non-generic, public top-level types** — generic interfaces/classes, nested
+  types, and generic methods requiring explicit type arguments are not
+  currently supported; generated wrappers are always emitted as `public class`.
+- **Short attribute form** — the generator matches `[GenerateDecorator(...)]`
+  by its short name (not `[GenerateDecoratorAttribute(...)]` or
+  namespace-qualified forms).
+- **Simple-name wrapper naming** — generated file and type names are derived
+  from the interface's simple name (`{Name}Decorated`, stripping a leading
+  `I`), so two decorated classes implementing the same interface (or two
+  interfaces sharing a simple name) in the same project will collide.
+- **Diamond interface hierarchies** — inherited interface methods are not
+  deduplicated across multi-level diamond hierarchies.
+- **Session state & hook mutability** — value-type `TSession` values box across
+  the non-generic `ExecutionHandler` boundary (use a reference type when zero
+  allocation matters), and `ExecutionHandler<TSession>` freezes which optional
+  hooks are non-null on first conversion to `ExecutionHandler` (initialize the
+  handler once and treat it as immutable).
+
+## Requirements and compatibility
+
+- **Target frameworks:** `netstandard2.0`, `net8.0`, `net10.0`, `net11.0`.
+- **Compiler / SDK:** Roslyn `4.8.0`+ (.NET 8 SDK / Visual Studio 2022 17.8 or
+  newer). Consuming projects need C# 11+ because `ExecutionHandler<TSession>`
+  uses `required` properties (`LangVersion` ≥ 11 when targeting older TFMs like
+  `netstandard2.0`).
+- **Native AOT & trimming:** Supported by the NetDecorator runtime and
+  generated code (no reflection or dynamic codegen). Overall AOT/trimming
+  compatibility depends on what your decorator hooks call.
+
+## License and contributing
+
+Licensed under Apache-2.0 — see
+[LICENSE](https://github.com/esolCrusador/NetDecorator/blob/main/LICENSE).
+
+Bug reports, edge-case reproductions, and pull requests are welcome on
+[GitHub](https://github.com/esolCrusador/NetDecorator).
+
+### Author
 
 Boris Sotsky ([esolCrusador](https://github.com/esolCrusador)).
