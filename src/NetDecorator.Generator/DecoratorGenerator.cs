@@ -164,8 +164,7 @@ namespace NetDecorator.Generator
         {
             string returnStatement = $"return result{(method.ReturnType.IsValueType ? "" : "!")};";
             const string resultAssignment = "var result = ";
-            var returnType = (INamedTypeSymbol)method.ReturnType;
-            string resultHandling = $"executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), result{(returnType.IsGenericType && returnType.TypeArguments[0].IsValueType ? "" : "?")}.ToString());";
+            string resultHandling = $"executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), (object?)result);";
 
             if (method.ReturnType.ToDisplayString() == "System.Threading.Tasks.Task" || method.ReturnType.ToDisplayString() == "System.Threading.Tasks.ValueTask")
                 return $@"
@@ -218,7 +217,7 @@ namespace NetDecorator.Generator
             try
             {{
                 var result = _decorated.{method.Name}({arguments});
-                executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), result{(method.ReturnType.IsValueType ? "" : "?")}.ToString());
+                executionHandler.OnResult?.Invoke(decoratorState, nameof({className}), nameof({method.Name}), (object?)result);
                 return result{(method.ReturnType.IsValueType ? "" : "!")};
             }}
             catch (global::System.Exception ex)

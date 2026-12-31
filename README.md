@@ -31,7 +31,7 @@ dotnet add package NetDecorator
 ```
 
 ```xml
-<PackageReference Include="NetDecorator" Version="1.2.1" />
+<PackageReference Include="NetDecorator" Version="1.2.2" />
 ```
 
 Annotate a service class and use the generated `{ServiceName}Decorated`
@@ -186,7 +186,8 @@ OnLogArguments = (state, className, methodName, arguments) =>
     Console.WriteLine(string.Join(", ", arguments.Select(a => $"{a.Name}={a.Value}")))
 ```
 
-The same holds for `OnResult` (skips `result?.ToString()` when unset) and
+The same holds for `OnResult` (when unset, the `(object?)result` conversion is
+not evaluated) and
 `OnException` (named arguments are only constructed inside `catch`, on the rare
 exception path).
 
@@ -255,7 +256,7 @@ namespace MyApp
             try
             {
                 var result = _decorated.Greet(name);
-                executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), result?.ToString());
+                executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), (object?)result);
                 return result!;
             }
             catch (global::System.Exception ex)

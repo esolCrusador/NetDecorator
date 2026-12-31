@@ -5,7 +5,7 @@ namespace NetDecorator
     public delegate TSession? OnExecutionStart<TSession>(string className, string methodName);
     public delegate void OnLogArguments<TSession>(TSession? instance, string className, string methodName, params NamedArgument[] arguments);
     public delegate void OnExecutionException<TSession>(TSession? instance, string className, string methodName, Exception exception, params NamedArgument[] arguments);
-    public delegate void OnExecutionResult<TSession>(TSession? instance, string className, string methodName, string? result);
+    public delegate void OnExecutionResult<TSession>(TSession? instance, string className, string methodName, object? result);
     public delegate void OnExecitionFinished<TSession>(TSession? instance, string className, string methodName);
     public class ExecutionHandler<TSession>
     {

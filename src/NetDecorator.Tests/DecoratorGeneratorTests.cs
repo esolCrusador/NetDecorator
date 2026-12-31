@@ -18,6 +18,7 @@ namespace NetDecorator.Tests
         ValueTask<string> GreetValueAsync(string name);
         ValueTask PingValueAsync(string name);
         void Ping();
+        ResultProbe GetResult();
     }
 
     [GenerateDecorator(typeof(RecordingDecorator))]
@@ -53,6 +54,20 @@ namespace NetDecorator.Tests
         public void Ping()
         {
         }
+
+        public ResultProbe GetResult() => ResultProbe.Instance;
+    }
+
+    /// <summary>
+    /// Result whose <see cref="object.ToString"/> throws: generated code must hand the
+    /// result object itself to OnResult, never its string representation.
+    /// </summary>
+    public sealed class ResultProbe
+    {
+        public static readonly ResultProbe Instance = new();
+
+        public override string ToString() =>
+            throw new InvalidOperationException("Generated code must pass the result object through, not its string representation.");
     }
 
     /// <summary>Records every hook invocation. The method name is carried as session state.</summary>
@@ -71,6 +86,8 @@ namespace NetDecorator.Tests
 
         public List<NamedArgument[]> ExceptionArgumentLogs { get; } = new();
 
+        public List<object?> Results { get; } = new();
+
         private ExecutionHandler BuildHandler(bool logArguments, bool includeResultAndExceptionHandlers) => new()
         {
             OnStart = (className, methodName) =>
@@ -86,7 +103,13 @@ namespace NetDecorator.Tests
                 }
                 : null,
             OnResult = includeResultAndExceptionHandlers
-                ? (state, className, methodName, result) => Events.Add($"result:{state}={result}")
+                ? (state, className, methodName, result) =>
+                {
+                    Results.Add(result);
+                    // Format strings inline; never call ToString() on results here, so a
+                    // probe result whose ToString() throws still reaches the assertion.
+                    Events.Add($"result:{state}={result as string ?? "<object>"}");
+                }
                 : null,
             OnException = includeResultAndExceptionHandlers
                 ? (state, className, methodName, exception, arguments) =>
@@ -138,6 +161,17 @@ namespace NetDecorator.Tests
             _decorator.ArgumentLogs.Should().ContainSingle()
                 .Which.Should().ContainSingle().Which.Should().Be(new NamedArgument("name", "World"));
             _decorator.ExceptionArgumentLogs.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void SyncCall_OnResultReceivesResultObjectItself()
+        {
+            var decorated = CreateDecorated();
+
+            var result = decorated.GetResult();
+
+            result.Should().BeSameAs(ResultProbe.Instance);
+            _decorator.Results.Should().ContainSingle().Which.Should().BeSameAs(ResultProbe.Instance);
         }
 
         [Fact]
@@ -344,7 +378,7 @@ namespace NetDecorator.Tests
             generatedText.Should().Contain("using NetDecorator;");
             generatedText.Should().Contain("public class GreeterDecorated : IGreeter");
             generatedText.Should().Contain("executionHandler.OnLogArguments?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), new NamedArgument(\"name\", (object?)name));");
-            generatedText.Should().Contain("executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), result?.ToString())");
+            generatedText.Should().Contain("executionHandler.OnResult?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), (object?)result)");
             generatedText.Should().Contain("executionHandler.OnException?.Invoke(decoratorState, nameof(Greeter), nameof(Greet), ex, new NamedArgument(\"name\", (object?)name))");
             generatedText.Should().Contain("catch (global::System.Exception ex)");
             generatedText.Should().Contain("new global::System.ArgumentNullException(");
